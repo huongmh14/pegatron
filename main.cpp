@@ -53,10 +53,12 @@
 #define TOF1_I2C        i2c0
 #define TOF1_SDA_PIN    0
 #define TOF1_SCL_PIN    1
+#define TOF1_XSHUT_PIN  2      // Chan LPN/XSHUT ToF tram 1 (pin vat ly 4)
 
 #define TOF2_I2C        i2c1
 #define TOF2_SDA_PIN    6
 #define TOF2_SCL_PIN    7
+#define TOF2_XSHUT_PIN  8      // Chan LPN/XSHUT ToF tram 2 (pin vat ly 11)
 
 #define SOL1_PIN        10     // Servo tram 1
 #define SOL2_PIN        11     // Servo tram 2; chung PWM slice voi GP10
@@ -82,8 +84,13 @@ static_assert(RELAY_ACTIVE_LEVEL >= -1 && RELAY_ACTIVE_LEVEL <= 1, "RELAY_ACTIVE
 #ifndef ENABLE_WIFI
 #define ENABLE_WIFI 0          // 0: tam bo Wi-Fi/MQTT, chay doc lap
 #endif
+// ponytail: tam bo qua START/STOP/E-STOP (GP19/20/21) de chay thu; tra ve 0 khi lap lai nut.
+// E-STOP van con tiep diem NC cat truc tiep cuon MY4 (an toan phan cung khong doi).
+#ifndef IGNORE_BUTTONS
+#define IGNORE_BUTTONS 1
+#endif
 #ifndef AUTO_START_ON_BOOT
-#define AUTO_START_ON_BOOT 0   // 0: cho nhan nut START (GP19) moi chay va mo relay GP26
+#define AUTO_START_ON_BOOT IGNORE_BUTTONS   // 0: cho nhan nut START (GP19) moi chay va mo relay GP26
 #endif
 
 #define I2C_BAUDRATE    (50 * 1000)    // 50 kHz: chong nhieu EMI dong co bang tai tot hon 100 kHz
@@ -127,17 +134,19 @@ static_assert(SERVO2_PUSH_US >= SERVO_MIN_US && SERVO2_PUSH_US <= SERVO_MAX_US, 
 #error "Tram 1 dung SG90 + LM393, can USE_SORTER_ENGINE=1 (tranh 2 co che cung dieu khien GP10)"
 #endif
 #if USE_SORTER_ENGINE
-#define DEFAULT_H0_MM       89.0   // Mat bang tai thuc te ~88-92mm (dung neu luc boot bi vat che ToF)
-#define DETECT_DELTA_MM     8.0    // Nguong phat hien vat thap hon mat bang (mm), cao hon nhieu bang trong
+#define DEFAULT_H0_MM       105.0   // Moc du phong khi chua co H0 rieng cho tung tram
+#define DETECT_DELTA_MM     10.0    // Nguong phat hien vat thap hon mat bang (mm), cao hon nhieu bang trong
+#define DETECT_DELTA_TRAM2_MM 5.5   // H0=106 mm: nhan S den d=100 mm, nha khi d>=101 mm
 #define CLEAR_DELTA_MM      5.0    // Tre hysteresis mo khoa WaitClear (mm)
 #define THRESHOLD_SM_MM     7.0    // Nguong T_SM (<=7mm: S, >7mm: M)
 #define THRESHOLD_ML_MM     20.0   // Nguong T_ML (>20mm: L)
-#define L_HEIGHT_MIN_MM     28.0   // L that 40mm, ToF do ~33 (thap ~7mm). h>=28 la L (Tram 1)
-#define L_HEIGHT_MAX_MM     100.0  // Chieu cao toi da size L (Tram 1)
-#define M_HEIGHT_MIN_MM     18.0   // M that 30mm, ToF do ~22. 18<=h<28 la M di thang; S do ~13-17 (Tram 2 day S)
-#define M_HEIGHT_MAX_MM     28.0   // L duoc xet truoc nen h>=28 la L
+#define L_HEIGHT_MIN_MM     25.0   // Tram 1: H0=107 mm, ToF do L o 72-81 mm -> h=26-35 mm
+#define L_HEIGHT_MAX_MM     90.0  // Chieu cao toi da size L (Tram 1)
+#define M_HEIGHT_MIN_MM     18.0   // M that 30mm, ToF do ~22 mm; M di thang
+#define M_HEIGHT_MAX_MM     L_HEIGHT_MIN_MM // L duoc xet truoc tai bien chung
 #define MIN_VALID_SAMPLES   5      // Toi thieu 5 mau hop le (~75ms @ 68Hz, dung yeu cau config_valid)
-#define S_HEIGHT_MIN_MM     5.0    // S: [5, M_HEIGHT_MIN_MM), can hieu chuan tren may
+#define S_HEIGHT_MIN_MM     10.0   // Can duoi size S o tram 1
+#define S_HEIGHT_MIN_TRAM2_MM 6.0  // Tram 2: ToF do S o 92-100 mm -> h=6-14 mm
 #define SOLENOID_MAX_ON_MS  600    // Chan tren thoi gian hut solenoid (ms)
 #define SOLENOID_MIN_OFF_MS 120    // Thoi gian hoi toi thieu giua hai nhip gat (ms)
 #define SOLENOID_RATED_DUTY 0.25   // Gioi han nhiet trong cua so 60s
@@ -475,14 +484,16 @@ static void stationRelease(Station &s, uint32_t now) {
 static const char *fsmStateName(sorter_core::SystemState st);
 
 static inline bool estopTriggered() {
+    if (IGNORE_BUTTONS) return false;
     return ESTOP_ACTIVE_LOW ? !gpio_get(ESTOP_PIN) : gpio_get(ESTOP_PIN);
 }
+static inline bool stopOpen() { return !IGNORE_BUTTONS && gpio_get(STOP_PIN); }
 
 static void relayUpdate() {
     if (RELAY_ACTIVE_LEVEL < 0) return;
     static int last_level = -1;
     const bool run = system_fsm.state() == sorter_core::SystemState::Running &&
-                     !gpio_get(STOP_PIN) && !estopTriggered();
+                     !stopOpen() && !estopTriggered();
     const int level = run ? !RELAY_ACTIVE_LEVEL : RELAY_ACTIVE_LEVEL;
     gpio_set_dir(RELAY_PIN, GPIO_OUT);
     gpio_put(RELAY_PIN, level);
@@ -495,7 +506,7 @@ static void relayUpdate() {
 
 static const char *controlBlockReason() {
     if (estopTriggered() || system_fsm.state() == sorter_core::SystemState::Estop) return "ESTOP_ACTIVE";
-    if (gpio_get(STOP_PIN)) return "STOP_ACTIVE";
+    if (stopOpen()) return "STOP_ACTIVE";
     if (RELAY_ACTIVE_LEVEL < 0) return "RELAY_UNCONFIGURED";
     return nullptr;
 }
@@ -505,7 +516,7 @@ static void pollControls(uint32_t now) {
     static bool last_estop = false, last_stop = false;
     static uint32_t changed_at = 0;
     const bool estop = estopTriggered();
-    const bool stop = gpio_get(STOP_PIN);
+    const bool stop = stopOpen();
     if (estop != last_estop || stop != last_stop) {
         printf("[CONTROL] STOP=%s E-STOP=%s\n", stop ? "OPEN" : "OK", estop ? "ACTIVE" : "OK");
         last_estop = estop;
@@ -610,6 +621,15 @@ static void i2cBusInit(Station &s) {
 
 static bool tofInit(Station &s) {
     s.last_retry_ms = millis();
+    // Reset cung: keo LPN/XSHUT xuong 0V roi nha (input + pull-up, an toan ca khi module tu keo len VIN).
+    const uint xshut = (s.i2c == i2c0) ? TOF1_XSHUT_PIN : TOF2_XSHUT_PIN;
+    gpio_init(xshut);
+    gpio_put(xshut, 0);
+    gpio_set_dir(xshut, GPIO_OUT);
+    sleep_ms(10);
+    gpio_set_dir(xshut, GPIO_IN);
+    gpio_pull_up(xshut);
+    sleep_ms(5);                                   // VL53L1X boot ~1.2 ms (tBOOT), du phong
     i2cBusInit(s);
     sleep_us(10);
     const unsigned sda_idle = gpio_get(s.sda_pin);
@@ -1376,7 +1396,7 @@ int main() {
         sorter_core::StationConfig cfg{};
         cfg.station = static_cast<unsigned>(i + 1);
         cfg.h0_mm = ref_mm;
-        cfg.detect_delta_mm = DETECT_DELTA_MM;
+        cfg.detect_delta_mm = (i == 0) ? DETECT_DELTA_MM : DETECT_DELTA_TRAM2_MM;
         cfg.clear_delta_mm = CLEAR_DELTA_MM;
         cfg.threshold_sm_mm = THRESHOLD_SM_MM;
         cfg.threshold_ml_mm = THRESHOLD_ML_MM;
@@ -1385,7 +1405,7 @@ int main() {
         cfg.l_max_mm = L_HEIGHT_MAX_MM;
         cfg.m_min_mm = M_HEIGHT_MIN_MM;
         cfg.m_max_mm = M_HEIGHT_MAX_MM;
-        cfg.s_min_mm = S_HEIGHT_MIN_MM;
+        cfg.s_min_mm = (i == 0) ? S_HEIGHT_MIN_MM : S_HEIGHT_MIN_TRAM2_MM;
         cfg.min_valid_samples = MIN_VALID_SAMPLES;
         cfg.clear_samples = 2;
         cfg.max_valid_distance_mm = static_cast<double>(MAX_VALID_RANGE_MM);
@@ -1418,7 +1438,7 @@ int main() {
 #if AUTO_START_ON_BOOT
     {
         const bool estop = estopTriggered();
-        const bool stop = gpio_get(STOP_PIN);
+        const bool stop = stopOpen();
         system_fsm.update_inputs(stop, estop);
         if (!estop && !stop && RELAY_ACTIVE_LEVEL >= 0) {
             system_fsm.request_start();
