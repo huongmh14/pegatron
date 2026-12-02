@@ -7,8 +7,8 @@
 
 namespace sorter_core {
 
-// SORT-R01 / SORT-AC01: 7-state deterministic Core 0 machine state.
-enum class SystemState { Init, Idle, Running, Manual, Calib, Fault, Estop };
+// SORT-R01 / SORT-AC01: deterministic Core 0 machine state.
+enum class SystemState { Init, Idle, Running, Manual, Calib, Fault, Estop, Recovering };
 
 enum class FaultCode {
     None,
@@ -52,12 +52,29 @@ public:
     constexpr TransitionResult request_start() noexcept {
         if (estop_active_ || state_ == SystemState::Estop) return {false, "ESTOP_ACTIVE"};
         if (state_ != SystemState::Idle) return {false, "INVALID_STATE"};
+        state_ = SystemState::Recovering;
+        recovery_started_ = false;
+        return {true, "OK"};
+    }
+
+    constexpr TransitionResult begin_recovery(std::uint32_t now) noexcept {
+        if (state_ != SystemState::Recovering || recovery_started_) return {false, "INVALID_STATE"};
+        recovery_since_ = now;
+        recovery_started_ = true;
+        return {true, "OK"};
+    }
+
+    constexpr TransitionResult finish_recovery(std::uint32_t now, std::uint32_t hold_ms) noexcept {
+        if (state_ != SystemState::Recovering || !recovery_started_) return {false, "INVALID_STATE"};
+        if (now - recovery_since_ < hold_ms) return {false, "RECOVERY_IN_PROGRESS"};
         state_ = SystemState::Running;
         return {true, "OK"};
     }
 
+    constexpr bool recovery_started() const noexcept { return recovery_started_; }
+
     constexpr TransitionResult request_stop() noexcept {
-        if (state_ != SystemState::Running) return {false, "INVALID_STATE"};
+        if (state_ != SystemState::Running && state_ != SystemState::Recovering) return {false, "INVALID_STATE"};
         state_ = SystemState::Idle;
         return {true, "OK"};
     }
@@ -133,6 +150,8 @@ private:
     SystemState state_ = SystemState::Init;
     FaultCode fault_ = FaultCode::None;
     bool estop_active_ = false;
+    bool recovery_started_ = false;
+    std::uint32_t recovery_since_ = 0;
 };
 
 // SORT-R06: dynamic trigger delay from t0 to solenoid activation.

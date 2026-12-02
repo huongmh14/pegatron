@@ -86,22 +86,12 @@ namespace control_panel
             return;
         }
 
-        static bool last_estop = false;
-        static bool last_stop = false;
         static bool last_start_pressed = false;
         const uint32_t now = nowMs();
 
         const bool estop = estopTriggered();
         const bool stop = stopOpen();
         const bool start_pressed = !gpio_get(START_PIN); // Nhan = 0V -> true
-
-        if (estop != last_estop || stop != last_stop)
-        {
-            printf("[CONTROL] t=%lu ms | STOP=%s E-STOP=%s\n",
-                   (unsigned long)now, stop ? "OPEN" : "OK", estop ? "ACTIVE" : "OK");
-            last_estop = estop;
-            last_stop = stop;
-        }
 
         fsm.update_inputs(stop, estop);
 
@@ -122,20 +112,12 @@ namespace control_panel
         // Bat canh nhan START truc tiep khong qua bo dem chong doi
         if (start_pressed && !last_start_pressed)
         {
-            const int prev_state = static_cast<int>(fsm.state());
             if (fsm.state() == sorter_core::SystemState::Estop)
             {
                 fsm.request_reset(true);
             }
-            else
-            {
-                fsm.request_start();
-            }
+            fsm.request_start();
             sorting_enabled = (fsm.state() == sorter_core::SystemState::Running);
-            printf("[START] GP%u cham 0V luc t=%lu ms | FSM: %d -> %d (%s)\n",
-                   (unsigned)START_PIN, (unsigned long)now,
-                   prev_state, static_cast<int>(fsm.state()),
-                   sorting_enabled ? "RUNNING" : "IDLE");
         }
 
         last_start_pressed = start_pressed;

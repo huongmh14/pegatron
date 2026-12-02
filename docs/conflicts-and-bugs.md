@@ -73,6 +73,7 @@
 
 - Hiện tượng: bước `POST_BUILD` của Ninja gọi `picotool.exe` thất bại với mã `4551` (App Control / Device Guard).
 - Xử lý: giữ nguyên chính sách máy; sau khi `BangTaiPhanLoai.elf` liên kết xong, xuất `.bin` qua `arm-none-eabi-objcopy -Obinary` và đóng gói `.uf2` RP2350-E10 bằng Python để nạp `BOOTSEL`.
+- Kiểm tra lại 2026-12-02, base `56eabdc`, chưa commit: `PICO_NO_PICOTOOL=1` làm Ninja thành công nhưng giữ UF2 cũ. Chạy `python build/package_uf2.py` (cục bộ, không theo dõi git) tạo UF2 249.344 byte; assert ELF LOAD khớp BIN, UF2 khớp BIN, header/family/địa chỉ/E10 đúng. Tham chiếu định dạng: https://github.com/raspberrypi/picotool/blob/master/elf2uf2/elf2uf2.cpp. Không thay đổi App Control; chưa nạp.
 
 ## UX-01 — Thông số Web phụ thuộc nhau & lệ thuộc mốc `H0` (2026-11-25)
 
@@ -153,3 +154,15 @@
 
 - Dấu ngoặc trong lệnh `echo` nằm trong khối điều kiện BAT gây lỗi cú pháp; thời gian chờ hai giây cũng không đảm bảo web sẵn sàng.
 - Đã sửa câu báo, chờ API sẵn sàng và mở lại phiên đang chạy khi nhấp lần nữa. Gate 0: chạy BAT hai lần và kiểm tra API `pico-01` cùng kết nối broker. Chưa xác nhận Pico online.
+
+## DBG-08 — Log chuyển trạng thái đứng trước lệnh PWM servo (2026-12-02)
+
+- Base: `56eabdc6e403854ada1bb2bbcecd0fa27622826f`. `servoStep` đổi trạng thái, lấy mốc `now` từ đầu vòng rồi in log trước khi áp dụng PWM. USB stdout của Pico SDK có thể chờ khi bộ đệm đầy, làm lệnh muộn và rút ngắn thời gian giữ tính theo mốc cũ. Ảnh hưởng cả hai trạm; chưa chứng minh đây là nguyên nhân servo 2 yếu/chậm.
+- Xử lý: áp dụng PWM ngay khi chuyển sang đẩy/thu về, rồi lấy `millis()` làm mốc trước log chuyển trạng thái. Không đổi góc, tần số hoặc tăng mô-men bằng phần mềm.
+- Gate 0: biên dịch object `main.cpp` bằng Pico SDK; C++17 static_assert `test_sorter_core.cpp` và `test_station1_servo_trial.cpp` với `-Wall -Wextra -Werror -fsyntax-only` đạt. Các test gate không kiểm tra thứ tự log/PWM trong `servoStep`; chưa nạp Pico. Cần đo xung và chuyển động khi USB log chậm, kiểm tra sụt áp/tải thực tế.
+
+## DBG-09 — Servo còn đẩy sau E-STOP, START không thu lại (2026-12-02)
+
+- Base: `56eabdc6e403854ada1bb2bbcecd0fa27622826f`, sau sửa DBG-08 chưa commit. Cleanup gửi HOME 300 ms rồi detach, kể cả lúc E-STOP; START không tái phát HOME. Vị trí logic Idle/PWM=0 không chứng minh cơ cấu đã về gốc. Ảnh hưởng cả hai servo và khởi động lại băng tải.
+- Xử lý: E-STOP detach không chờ; mọi START vào `Recovering`, giữ relay tắt, xóa vé cũ và phát HOME cả hai servo 600 ms trước RUNNING. STOP/E-STOP/fault hủy chu kỳ; START sau phải tính lại đủ thời gian. Nút START vật lý sau khi nhả E-STOP vừa reset vừa yêu cầu khởi động. Web dùng mode `maintenance` khi thu; chặn TEST/START lặp, vẫn cho PAUSE. Bỏ cảnh báo CLI khuyên START để cấp nguồn servo: người dùng xác nhận nguồn servo độc lập START.
+- Gate 0: test static_assert `test_restart_recovery` đã thất bại trước sửa, đạt sau sửa; kiểm tra C++17 FSM/core/gate và object firmware. Chưa nạp Pico. Chỉ LM393 báo vật, không có cảm biến HOME; thời gian 600 ms cần hiệu chỉnh, không phát hiện kẹt hoặc xác nhận vị trí thực tế. Kiểm tra relay giữ tắt suốt HOME, E-STOP giữa HOME và phôi còn trước LM393 trên máy.

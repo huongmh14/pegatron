@@ -24,12 +24,55 @@ constexpr bool test_nc_controls() {
 }
 static_assert(test_nc_controls(), "NC stop and estop must stop and latch");
 
+constexpr bool test_restart_recovery() {
+    SystemFsm fsm;
+    fsm.init_ok();
+    fsm.request_start();
+    if (fsm.state() != SystemState::Recovering || fsm.outputs_allowed()) return false;
+    if (fsm.request_start().ok || fsm.request_manual().ok || fsm.request_calib().ok) return false;
+    if (fsm.finish_recovery(1000, 600).ok) return false; // No HOME command yet.
+    if (!fsm.begin_recovery(1000).ok || fsm.begin_recovery(1200).ok) return false;
+    if (fsm.finish_recovery(1599, 600).ok || fsm.outputs_allowed()) return false;
+    if (!fsm.finish_recovery(1600, 600).ok || !fsm.outputs_allowed()) return false;
+
+    fsm.trigger_estop(); // Interrupt a push; releasing alone must not restart.
+    fsm.release_estop();
+    if (fsm.outputs_allowed() || fsm.request_start().ok) return false;
+    if (!fsm.request_reset(true).ok || !fsm.request_start().ok) return false;
+    if (!fsm.begin_recovery(2000).ok || fsm.outputs_allowed()) return false;
+    fsm.update_inputs(false, true); // Interrupt HOME itself.
+    if (fsm.finish_recovery(2600, 600).ok || fsm.outputs_allowed()) return false;
+    fsm.update_inputs(false, false);
+    fsm.request_reset(true);
+    fsm.request_start();
+    if (fsm.finish_recovery(3000, 600).ok) return false;
+    if (!fsm.begin_recovery(3000).ok || fsm.finish_recovery(3599, 600).ok) return false;
+    if (!fsm.finish_recovery(3600, 600).ok) return false;
+
+    fsm.request_stop();
+    fsm.request_start();
+    fsm.begin_recovery(4000);
+    fsm.update_inputs(true, false); // STOP cancels HOME too.
+    if (fsm.state() != SystemState::Idle || fsm.finish_recovery(4600, 600).ok) return false;
+    fsm.request_start();
+    fsm.begin_recovery(UINT32_MAX - 299u);
+    if (fsm.finish_recovery(299, 600).ok || !fsm.finish_recovery(300, 600).ok) return false;
+    fsm.request_stop();
+    fsm.request_start();
+    fsm.begin_recovery(5000);
+    fsm.trigger_fault(FaultCode::SensorTimeout);
+    return !fsm.finish_recovery(5600, 600).ok && !fsm.outputs_allowed();
+}
+static_assert(test_restart_recovery(), "Restart must finish a fresh HOME interval before belt runs");
+
 constexpr bool test_system_fsm_sort_ac01() noexcept {
     SystemFsm fsm;
     if (fsm.state() != SystemState::Init || fsm.outputs_allowed()) return false;
 
     if (!fsm.init_ok().ok || fsm.state() != SystemState::Idle) return false;
-    if (!fsm.request_start().ok || fsm.state() != SystemState::Running) return false;
+    if (!fsm.request_start().ok || fsm.state() != SystemState::Recovering) return false;
+    if (fsm.outputs_allowed() || !fsm.begin_recovery(0).ok) return false;
+    if (!fsm.finish_recovery(600, 600).ok || fsm.state() != SystemState::Running) return false;
     if (!fsm.outputs_allowed()) return false;
 
     // Cannot switch to Manual or Calib while Running (SORT-R01 / SORT-AC01).

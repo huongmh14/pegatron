@@ -26,6 +26,10 @@ Nguồn: README.md, `main.cpp` (commit `e181c00`), `CMakeLists.txt`, `docs/confl
 
 | D-19 | Log Serial dùng nhãn `[QUYET DINH]` cho cả đo xong và chốt sớm tại LM393, ghi chiều cao, size và hành động. Log FIFO ghi size cùng lệnh đang chờ LM393; log kích servo xác nhận thực hiện lệnh đã chốt. Size không hợp lệ hiển thị `INVALID`. | Yêu cầu thêm log quyết định size, 2026-12-02; `main.cpp` |
 
+| D-20 | Khi chuyển sang đẩy hoặc thu về, áp dụng PWM trước log chuyển trạng thái và lấy mốc thời gian sau lệnh PWM. Dùng chung cho hai trạm; giữ nguyên góc, tần số và thời gian cấu hình. Đây là sửa trễ phần mềm, không phải tăng mô-men SG90. | Yêu cầu servo 2 phản hồi nhanh hơn, 2026-12-02; `main.cpp`; DBG-08 |
+
+| D-21 | START đi qua `Recovering`: giữ relay băng tải tắt, xóa vé cũ và cấp lệnh HOME cho cả hai servo 600 ms rồi mới RUNNING. E-STOP ngắt PWM, hủy khởi động; nhả E-STOP không tự chạy, một lần START vật lý reset rồi thu lại từ đầu. Nguồn servo độc lập START do người dùng xác nhận. Chỉ LM393 báo vật, chưa có phản hồi vị trí gốc nên thời gian HOME không chứng minh đã hết kẹt. | Sửa khởi động lại sau E-STOP, 2026-12-02; `sorter_fsm.h`, `main.cpp`, `control_panel.h`; DBG-09 |
+
 ## Chưa xác nhận
 - Chạy trên Pico thật với dashboard: mới có build firmware (Pico SDK 2.3.1) và 10 test backend đạt.
 - Độ chính xác và loại chip cảm biến thực tế (xem `docs/debug-cam-bien.md`).

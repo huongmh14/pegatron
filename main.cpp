@@ -76,6 +76,7 @@ static_assert(RELAY_ACTIVE_LEVEL >= -1 && RELAY_ACTIVE_LEVEL <= 1, "RELAY_ACTIVE
 #define SERVO_INIT_MS 250        // TRE_KHOI_DONG: on dinh vi tri goc khi boot
 #define SERVO_PUSH_MS 300        // TRE_DAY_RA: du thoi gian day het 7cm va dut khoat
 #define SERVO_RECOVER_MS 300     // TRE_THU_VE: thu het 7cm ve goc roi ngat xung giu (detach)
+#define SERVO_RESTART_RECOVER_MS 600 // ponytail: timed HOME only; add home switches to detect a jam.
 #define SERVO_MIN_US 500         // Dai xung rong SG90 (500us - 2500us)
 #define SERVO_MAX_US 2500        // SG90 toi da ~2500us; kiem tra co khi truoc khi tang PUSH
 #define LM393_CLEAR_MS 30        // Phoi da xu ly phai roi LM393 >= ms nay truoc khi nhan phoi tiep
@@ -313,10 +314,11 @@ static void servoInit(Station &s)
         pwm_init(slice, &config, false);
         pwm_ready = true;
     }
-    pwm_set_gpio_level(s.sol_pin, s.servo_home_us);
+    const bool can_home = !control_panel::estopTriggered();
+    pwm_set_gpio_level(s.sol_pin, can_home ? s.servo_home_us : 0);
     pwm_set_enabled(slice, true);
-    s.servo_us = s.servo_home_us;
-    if (servoUsesDetach(s))
+    s.servo_us = can_home ? s.servo_home_us : 0;
+    if (can_home && servoUsesDetach(s))
     {
         // Buoc 1 khoi dong: dua thanh day ve sat goc (600us), doi 250ms roi ngat xung giu
         sleep_ms(SERVO_INIT_MS);
@@ -343,6 +345,11 @@ static void servoAbort(Station &s)
     const bool was_active = (s.servo_us != 0);
     s.servo_gate.reset();
     s.measurement_ticket = 0;
+    if (control_panel::estopTriggered() || system_fsm.state() == sorter_core::SystemState::Estop)
+    {
+        servoDetach(s);
+        return; // E-STOP never waits for or commands powered retraction.
+    }
     if (servoUsesDetach(s))
     {
         if (was_active)
@@ -401,7 +408,8 @@ static void servoStep(Station &s, uint32_t now, bool enabled)
     if (g.stage == TrialStage::Extended && now - g.stage_since >= g.push_ms)
     {
         g.stage = TrialStage::Recovery;
-        g.stage_since = now;
+        servoApplyStage(s);
+        g.stage_since = millis();
         printf(">>> [%s] SERVO GP%u THU VE GOC: PWM=%u us trong %lu ms\n",
                s.name, (unsigned)s.sol_pin, (unsigned)s.servo_home_us, (unsigned long)g.recover_ms);
     }
@@ -499,7 +507,8 @@ static void servoStep(Station &s, uint32_t now, bool enabled)
                 else
                 {
                     g.stage = TrialStage::Extended;
-                    g.stage_since = now;
+                    servoApplyStage(s);
+                    g.stage_since = millis();
                     ++s.push_count;
                     printf(">>> [%s] LM393 THAY VAT -> THUC HIEN LENH DAY DA CHOT -> KICH SERVO GP%u DAY RA: PWM=%u us trong %lu ms (lan #%lu, RL26=%u)\n",
                            s.name, (unsigned)s.sol_pin, (unsigned)s.servo_push_us,
@@ -544,6 +553,41 @@ static void pollControls()
             s.detector.reset();
             s.state = ST_IDLE;
         } });
+
+    if (system_fsm.state() != sorter_core::SystemState::Recovering)
+        return;
+    if (!system_fsm.recovery_started())
+    {
+        relayUpdate(); // Keep belt stopped before commanding either arm HOME.
+        for (Station &s : stations)
+        {
+            s.manual_test_active = false;
+            s.servo_gate.reset();
+            s.measurement_ticket = 0;
+            s.detector.reset();
+            s.state = ST_IDLE;
+            if (s.servo)
+                servoWrite(s, s.servo_home_us);
+        }
+        system_fsm.begin_recovery(millis());
+        printf("[KHOI DONG] THU 2 SERVO VE GOC trong %u ms; BANG TAI VAN DUNG\n",
+               (unsigned)SERVO_RESTART_RECOVER_MS);
+    }
+    else if (system_fsm.finish_recovery(millis(), SERVO_RESTART_RECOVER_MS).ok)
+    {
+        for (Station &s : stations)
+        {
+            if (s.servo)
+            {
+                servoDetach(s);
+                s.servo_gate.need_release = lm393Active(s);
+            }
+        }
+        sorting_enabled = true;
+        relayUpdate();
+        printf("[CLI] -> START: RUNNING (da giu lenh HOME %u ms; chua co cam bien goc)\n",
+               (unsigned)SERVO_RESTART_RECOVER_MS);
+    }
 }
 #endif
 
@@ -732,6 +776,8 @@ static const char *sizeName(sorter_core::Size sz)
 
 static void stationUpdate(Station &s)
 {
+    if (system_fsm.state() == sorter_core::SystemState::Recovering)
+        return; // Do not let the disabled station gate detach the HOME command.
     const uint32_t now = millis();
 
     // 1. Kiem tra ket noi cam bien
@@ -1017,13 +1063,8 @@ static void printStatus()
         }
     }
 #if USE_SORTER_ENGINE
-    printf("| FSM=%-7s G18=%u ST19=%u SP20=%u ES21=%u G22=%u RL26=%u | LM1=%u(%c) LM2=%u(%c) | SV=(%u,%u) Q=(%u,%u)",
+    printf("| FSM=%-7s RL26=%u | LM1=%u(%c) LM2=%u(%c) | SV=(%u,%u) Q=(%u,%u)",
            fsmStateName(system_fsm.state()),
-           (unsigned)gpio_get(18),
-           (unsigned)gpio_get(START_PIN),
-           (unsigned)gpio_get(STOP_PIN),
-           (unsigned)gpio_get(ESTOP_PIN),
-           (unsigned)gpio_get(22),
            RELAY_ACTIVE_LEVEL >= 0 ? (unsigned)gpio_get_out_level(RELAY_PIN) : 0u,
            (unsigned)lm393Raw(stations[0]), lm393Active(stations[0]) ? 'V' : '-',
            (unsigned)lm393Raw(stations[1]), lm393Active(stations[1]) ? 'V' : '-',
@@ -1054,6 +1095,8 @@ static const char *denyReason(pegatron_action action, unsigned station)
     switch (action)
     {
     case PEGATRON_ENABLE:
+        if (system_fsm.state() == sorter_core::SystemState::Recovering)
+            return "SERVO_RECOVERING";
         if (system_fsm.state() == sorter_core::SystemState::Running)
             return "ALREADY_SORTING";
         if (system_fsm.estop_active() || system_fsm.state() == sorter_core::SystemState::Estop)
@@ -1062,10 +1105,13 @@ static const char *denyReason(pegatron_action action, unsigned station)
         }
         return nullptr;
     case PEGATRON_PAUSE:
-        return system_fsm.state() == sorter_core::SystemState::Running ? nullptr : "ALREADY_PAUSED";
+        return (system_fsm.state() == sorter_core::SystemState::Running ||
+                system_fsm.state() == sorter_core::SystemState::Recovering) ? nullptr : "ALREADY_PAUSED";
     case PEGATRON_TEST:
     {
         const Station &s = stations[station - 1];
+        if (system_fsm.state() == sorter_core::SystemState::Recovering)
+            return "SERVO_RECOVERING";
         if (system_fsm.state() == sorter_core::SystemState::Running)
             return "SORTING_ACTIVE";
         if (system_fsm.estop_active() || system_fsm.state() == sorter_core::SystemState::Estop)
@@ -1110,6 +1156,8 @@ static void answerCommand(const pegatron_command &command, const char *reason)
     snprintf(ack.reason, sizeof ack.reason, "%s", reason ? reason : "OK");
     ack.executed = reason == nullptr;
     ack.mode = sorting_enabled ? PEGATRON_SORTING : PEGATRON_IDLE; // Read back after acting.
+    if (system_fsm.state() == sorter_core::SystemState::Recovering)
+        ack.mode = PEGATRON_MAINTENANCE;
     queue_try_add(&ack_queue, &ack);
 }
 
@@ -1136,6 +1184,7 @@ static void runCommands()
             {
                 system_fsm.request_stop();
                 sorting_enabled = false;
+                relayUpdate();
                 for (Station &s : stations)
                 { // Release at once, drop pending delayed pushes.
                     s.manual_test_active = false;
@@ -1190,7 +1239,8 @@ static pegatron_snapshot makeSnapshot()
     snapshot.mode = (fsm_state == sorter_core::SystemState::Fault ||
                      fsm_state == sorter_core::SystemState::Estop)
                         ? PEGATRON_FAULT
-                        : (sorting_enabled ? PEGATRON_SORTING : PEGATRON_IDLE);
+                        : (fsm_state == sorter_core::SystemState::Recovering ? PEGATRON_MAINTENANCE
+                           : (sorting_enabled ? PEGATRON_SORTING : PEGATRON_IDLE));
 #else
     snapshot.mode = sorting_enabled ? PEGATRON_SORTING : PEGATRON_IDLE;
 #endif
@@ -1282,6 +1332,8 @@ static const char *fsmStateName(sorter_core::SystemState st)
         return "IDLE";
     case sorter_core::SystemState::Running:
         return "RUNNING";
+    case sorter_core::SystemState::Recovering:
+        return "RECOVERING";
     case sorter_core::SystemState::Manual:
         return "MANUAL";
     case sorter_core::SystemState::Calib:
@@ -1297,10 +1349,11 @@ static const char *fsmStateName(sorter_core::SystemState st)
 static void runCalibC1()
 {
     const bool was_running = (system_fsm.state() == sorter_core::SystemState::Running);
-    if (was_running)
+    if (was_running || system_fsm.state() == sorter_core::SystemState::Recovering)
     {
         system_fsm.request_stop();
         sorting_enabled = false;
+        relayUpdate();
     }
     const uint32_t t_now = millis();
     for (Station &s : stations)
@@ -1475,10 +1528,12 @@ static void handleSerialCommands()
     }
     else if (ch == 'p' || ch == 'P')
     {
-        if (system_fsm.state() == sorter_core::SystemState::Running)
+        if (system_fsm.state() == sorter_core::SystemState::Running ||
+            system_fsm.state() == sorter_core::SystemState::Recovering)
         {
             system_fsm.request_stop();
             sorting_enabled = false;
+            relayUpdate();
             for (Station &s : stations)
             {
                 s.manual_test_active = false;
@@ -1501,7 +1556,7 @@ static void handleSerialCommands()
             }
             const auto r = system_fsm.request_start();
             sorting_enabled = (system_fsm.state() == sorter_core::SystemState::Running);
-            printf("[CLI] -> START: %s (%s)\n", r.ok ? "RUNNING" : "TU CHOI", r.reason);
+            printf("[CLI] -> START: %s (%s)\n", r.ok ? "RECOVERING" : "TU CHOI", r.reason);
         }
     }
     else if (ch == '1' || ch == '2')
@@ -1522,11 +1577,6 @@ static void handleSerialCommands()
         if (!s.sensor_ok)
         {
             printf("[%s] CANH BAO: ToF chua san sang nhung van cho phep test Servo...\n", s.name);
-        }
-        if (gpio_get_out_level(RELAY_PIN) == 0)
-        {
-            printf("[%s] LUU Y: RL26=0 (MY4 dang ngat). Neu servo khong chay, hay bam START (RL26=1) roi bam lai phim %c!\n",
-                   s.name, ch);
         }
         stationManualTest(s, now);
     }
@@ -1567,13 +1617,6 @@ int main()
     stdio_init_all();
 
 #if USE_SORTER_ENGINE
-    const uint extra_pins[] = {18, 22};
-    for (const uint pin : extra_pins)
-    {
-        gpio_init(pin);
-        gpio_set_dir(pin, GPIO_IN);
-        gpio_pull_up(pin);
-    }
     control_panel::init();
 #endif
 
