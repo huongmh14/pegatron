@@ -1,0 +1,879 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BangTaiPhanLoai — Trình Đánh Giá Log &amp; Bộ Lọc Kalman</title>
+<style>
+:root{
+  --bg:#0d1117;--panel:#161b22;--panel2:#1c2330;--border:#2b3544;
+  --text:#e6edf3;--muted:#8b9bb0;--t1:#38bdf8;--t2:#f59e0b;
+  --ok:#22c55e;--warn:#f97316;--err:#ef4444;--accent:#a78bfa;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 "Segoe UI",system-ui,sans-serif;padding:16px}
+.wrap{max-width:1440px;margin:0 auto}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:14px 16px;margin-bottom:12px}
+h1{font-size:18px;margin:0}
+.sub{color:var(--muted);font-size:12px}
+.btn{background:#122033;color:var(--text);border:1px solid #2e4b70;border-radius:7px;padding:7px 12px;font-size:13px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.btn:hover{border-color:var(--t1);background:#182c47}
+.btn-sec{background:#0b0f15;border:1px solid var(--border);font-weight:500}
+.dropzone{border:2px dashed #33455d;border-radius:10px;background:#111722;padding:14px 16px;margin-bottom:12px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;transition:border-color .15s,background .15s}
+.dropzone.drag{border-color:var(--t1);background:#142235}
+select,input[type=number],input[type=text]{background:#0b0f15;color:var(--text);border:1px solid var(--border);border-radius:6px;padding:6px 8px;font-size:12px}
+select{min-width:320px;font-size:13px}
+input[type=number]{width:66px;font-family:Consolas,monospace}
+input[type=text]{font-family:Consolas,monospace}
+.bar{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:10px 14px;margin-bottom:12px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;font-size:12px}
+label.chk{display:inline-flex;align-items:center;gap:4px;cursor:pointer;user-select:none}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px;margin-bottom:12px}
+.card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:12px 14px}
+.card h2{font-size:12px;text-transform:uppercase;letter-spacing:.5px;color:var(--muted);margin:0 0 8px}
+.kpi{font-size:20px;font-weight:700;margin-bottom:6px}
+.compare{display:grid;grid-template-columns:1fr 1fr;gap:8px;background:var(--panel2);border-radius:8px;padding:8px;margin-bottom:8px;font-size:12px}
+.meta{font-size:12px;color:var(--muted);display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700}
+.b-ok{background:#14532d;color:#86efac}
+.b-warn{background:#7c2d12;color:#fdba74}
+.b-err{background:#7f1d1d;color:#fca5a5}
+.b-info{background:#1e293b;color:#cbd5e1}
+.b-s{background:#0c4a6e;color:#7dd3fc}
+.b-m{background:#3b0764;color:#d8b4fe}
+.b-l{background:#78350f;color:#fde68a}
+.b-push{background:#14532d;color:#4ade80;border:1px solid #22c55e}
+.b-pass{background:#1e293b;color:#cbd5e1;border:1px solid #334155}
+.chart-box{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:12px 14px;margin-bottom:12px}
+.chart-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px}
+.legend{display:flex;flex-wrap:wrap;gap:12px;font-size:12px;color:var(--muted)}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:4px;vertical-align:middle}
+.swatch{display:inline-block;width:16px;height:3px;margin-right:4px;vertical-align:middle}
+canvas{width:100%;display:block;border-radius:6px;background:#090d13;cursor:crosshair}
+.tooltip{font-family:Consolas,monospace;font-size:12px;color:#cbd5e1;margin-top:6px;min-height:18px}
+.table-wrap{max-height:320px;overflow:auto;border:1px solid var(--border);border-radius:8px}
+table{width:100%;border-collapse:collapse;font-size:12px}
+th,td{padding:6px 8px;border-bottom:1px solid var(--border);text-align:left;vertical-align:middle}
+th{position:sticky;top:0;background:#11161f;color:var(--muted);z-index:1}
+tr:hover td{background:#1b2433}
+.mono{font-family:Consolas,monospace}
+.good{color:#4ade80;font-weight:700}
+.bad{color:#f87171;font-weight:700}
+.warn-txt{color:#fb923c;font-weight:700}
+.empty{text-align:center;padding:38px 20px;color:var(--muted)}
+.empty h3{color:var(--text);margin:0 0 8px}
+.acc-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin-top:8px}
+.cm-table{width:auto;min-width:240px;margin-top:6px}
+.cm-table th,.cm-table td{text-align:center;padding:4px 10px;border:1px solid var(--border)}
+.filter-row{display:flex;gap:6px;flex-wrap:wrap}
+.filter-row button.active{border-color:var(--t1);background:#16283d}
+.hidden{display:none!important}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>BangTaiPhanLoai — Visual Đánh Giá Kalman &amp; Phân Loại Sản Phẩm</h1>
+      <div class="sub">File độc lập (nằm ngoài <span class="mono">logs/serial</span>) · Hỗ trợ log 2 Hz &amp; 40 Hz (<span class="mono">F,...</span>) · Chạy 100% offline</div>
+    </div>
+    <div style="display:flex;flex-wrap:wrap;gap:8px">
+      <button class="btn" id="btnPickFiles">Chọn file log (.txt)</button>
+      <button class="btn" id="btnPickDir">Chọn cả thư mục logs/serial</button>
+      <button class="btn btn-sec" id="btnClear">Xóa danh sách</button>
+      <input id="inFiles" type="file" accept=".txt,.log,.csv" multiple class="hidden">
+      <input id="inDir" type="file" webkitdirectory directory multiple class="hidden">
+    </div>
+  </header>
+
+  <div class="dropzone" id="dropzone">
+    <div>
+      <b>Chọn phiên log để xem:</b>
+      <select id="sessionSel"><option value="">— Chưa nạp file log nào (nhấn nút chọn ở trên hoặc kéo-thả file .txt vào đây) —</option></select>
+    </div>
+    <div class="sub" id="loadedInfo">Gợi ý: nhấn <b>Chọn cả thư mục logs/serial</b> để nạp toàn bộ các phiên cùng lúc.</div>
+  </div>
+
+  <div id="emptyState" class="chart-box empty">
+    <h3>Chưa có dữ liệu log</h3>
+    <p>Nhấn <b>"Chọn file log (.txt)"</b> hoặc <b>"Chọn cả thư mục logs/serial"</b> ở góc trên, hoặc kéo-thả trực tiếp các file <span class="mono">COM6_*.txt</span> vào khung nét đứt phía trên.</p>
+    <p class="sub">Trình xem sẽ tự phân tích bộ lọc Kalman (Raw vs Sau lọc), đánh giá độ chính xác phân loại, và liệt kê từng vật thuộc size nào — có đẩy (PUSH) hay cho qua (PASS).</p>
+  </div>
+
+  <div id="mainContent" class="hidden">
+    <!-- Kalman controls -->
+    <div class="bar">
+      <b>Bộ lọc Kalman (tof_kalman.h):</b>
+      <label>Q <input id="inQ" type="number" step="0.005" min="0.001" max="5" value="0.01"></label>
+      <label>R_min <input id="inRmin" type="number" step="0.5" min="0.1" max="20" value="1.0"></label>
+      <label>Gate(σ) <input id="inGate" type="number" step="0.5" min="0.5" max="10" value="2.0"></label>
+      <label>n_reset <input id="inReset" type="number" step="1" min="1" max="10" value="2"></label>
+      <label>σ giả định(2Hz) <input id="inSig" type="number" step="0.5" min="0.5" max="6" value="2.0"></label>
+      <button class="btn btn-sec" id="btnResetKf" style="padding:4px 8px;font-size:12px">Mặc định D-24</button>
+      <span style="margin-left:auto;display:flex;gap:10px;flex-wrap:wrap">
+        <label class="chk"><input id="chkRaw" type="checkbox" checked> Raw (mờ)</label>
+        <label class="chk"><input id="chkKf" type="checkbox" checked> Kalman (đậm)</label>
+        <label class="chk"><input id="chkT1" type="checkbox" checked> TRAM 1</label>
+        <label class="chk"><input id="chkT2" type="checkbox" checked> TRAM 2</label>
+        <label class="chk"><input id="chkMarks" type="checkbox" checked> Điểm Gate / Reset</label>
+      </span>
+    </div>
+
+    <!-- Ground-truth accuracy bar -->
+    <div class="bar">
+      <b>Đánh giá độ chính xác (tùy chọn nhập chuỗi nhãn thật):</b>
+      <label>Nhãn T1 <input id="gt1" type="text" placeholder="VD: SMSMSMS hoặc SSSSS" style="width:170px"></label>
+      <label>Nhãn T2 <input id="gt2" type="text" placeholder="VD: SMSMSMS hoặc LLLLL" style="width:170px"></label>
+      <span class="sub">Gõ chữ <b>S</b>, <b>M</b>, <b>L</b> theo đúng thứ tự thả vật (bỏ trống = tự đánh giá độ hợp lệ &amp; biên an toàn).</span>
+    </div>
+
+    <!-- KPI Cards -->
+    <div class="grid" id="cards"></div>
+
+    <!-- Accuracy & Classification Evaluation Panel -->
+    <div class="chart-box">
+      <div class="chart-head">
+        <div><b>1. Đánh giá độ chính xác phân loại &amp; Thống kê Size (S / M / L / Lỗi)</b></div>
+        <div class="sub">Quy tắc D-25: <b>TRAM 1 đẩy S</b> [5,13) · <b>TRAM 2 đẩy L</b> [27.5,100] · <b>M đi thẳng</b></div>
+      </div>
+      <div class="acc-grid" id="accPanel"></div>
+    </div>
+
+    <!-- Chart 1: Kalman Raw vs Filtered -->
+    <div class="chart-box">
+      <div class="chart-head">
+        <div><b>2. Bộ lọc Kalman — Khoảng cách ToF: Raw (trước lọc) vs Kalman (sau lọc)</b> <span class="sub">(nét đứt = H0)</span></div>
+        <div class="legend">
+          <span><i class="swatch" style="background:rgba(56,189,248,.35)"></i>T1 Raw</span>
+          <span><i class="swatch" style="background:#38bdf8"></i><b>T1 Kalman</b></span>
+          <span><i class="swatch" style="background:rgba(245,158,11,.35)"></i>T2 Raw</span>
+          <span><i class="swatch" style="background:#f59e0b"></i><b>T2 Kalman</b></span>
+          <span><i class="dot" style="background:#ef4444"></i>Gated (loại nhiễu)</span>
+          <span><i class="dot" style="background:#22c55e"></i>Reset (bám mép vật)</span>
+        </div>
+      </div>
+      <canvas id="distChart" height="280"></canvas>
+      <div class="tooltip" id="distTip">Di chuột lên biểu đồ để so sánh Raw vs Kalman tại từng mốc.</div>
+    </div>
+
+    <!-- Chart 2: Height + S/M/L thresholds + DO XONG push/pass markers -->
+    <div class="chart-box">
+      <div class="chart-head">
+        <div><b>3. Minh họa Chiều cao h = H0 − d (mm) &amp; Ngưỡng phân loại S / M / L</b></div>
+        <div class="legend">
+          <span><i class="dot" style="background:#22c55e"></i><b>CÓ ĐẨY (PUSH)</b></span>
+          <span><i class="dot" style="background:#a78bfa"></i>KHÔNG ĐẨY (PASS)</span>
+          <span><i class="dot" style="background:#ef4444"></i>LỖI / st≠0 (Ambiguous)</span>
+          <span><i class="swatch" style="background:#38bdf8"></i>h T1</span>
+          <span><i class="swatch" style="background:#f59e0b"></i>h T2</span>
+        </div>
+      </div>
+      <canvas id="heightChart" height="270"></canvas>
+      <div class="tooltip" id="heightTip">Thanh dọc trên mỗi điểm là khoảng tứ phân vị [h_lo, h_hi]. Nếu [h_lo, h_hi] vượt qua 2 vùng size → st=5 (Ambiguous, không đẩy).</div>
+    </div>
+
+    <!-- Chart 3: Kalman residual & State -->
+    <div class="chart-box">
+      <div class="chart-head">
+        <div><b>4. Sai lệch lọc (Raw − Kalman, mm) &amp; Trạng thái LM393 / Servo PWM</b></div>
+        <div class="legend">
+          <span><i class="dot" style="background:#38bdf8"></i>T1</span>
+          <span><i class="dot" style="background:#f59e0b"></i>T2</span>
+          <span><i class="dot" style="background:#22c55e"></i>SV = 2100us (ĐẨY)</span>
+          <span><i class="dot" style="background:#a78bfa"></i>SV = 600us (HOME)</span>
+        </div>
+      </div>
+      <canvas id="resChart" height="110"></canvas>
+      <div style="height:8px"></div>
+      <canvas id="stateChart" height="115"></canvas>
+    </div>
+
+    <!-- Per-item table: Size + Push or Not + Accuracy match -->
+    <div class="chart-box">
+      <div class="chart-head">
+        <div><b>5. Chi tiết từng vật phân loại — Size gì, có đẩy hay không?</b> <span class="sub" id="itemCount"></span></div>
+        <div class="filter-row" id="itemFilters">
+          <button data-f="all" class="active">Tất cả</button>
+          <button data-f="T1">Chỉ TRAM 1</button>
+          <button data-f="T2">Chỉ TRAM 2</button>
+          <button data-f="PUSH">Có đẩy (PUSH)</button>
+          <button data-f="PASS">Không đẩy (PASS)</button>
+          <button data-f="ERR">Lỗi / st≠0</button>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th><th>Trạm</th><th>Ticket</th><th>t (s)</th><th>Mẫu n/kept</th>
+              <th>d_med</th><th>h chốt (mm)</th><th>[h_lo, h_hi]</th>
+              <th>Size phân loại</th><th>Có đẩy không?</th><th>Xác nhận IR (LM393)</th>
+              <th>Biên tới ngưỡng</th><th>So khớp nhãn</th>
+            </tr>
+          </thead>
+          <tbody id="itemBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- All loaded sessions summary -->
+    <div class="chart-box">
+      <div class="chart-head"><b>6. So sánh các phiên đã nạp (nhấn vào dòng để chuyển phiên)</b></div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Ngày giờ (DD-MM-YYYY HH:MM:SS)</th><th>File</th><th>Mẫu</th>
+              <th>Tổng vật</th><th>T1 (S / M / L / Lỗi)</th><th>T2 (S / M / L / Lỗi)</th>
+              <th>Đẩy (T1 / T2)</th><th>T1 σ: Raw → KF</th><th>T2 σ: Raw → KF</th>
+            </tr>
+          </thead>
+          <tbody id="allBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const FIXED_H0 = [98.90, 100.10];
+const SESSIONS = [];
+let currentIdx = -1;
+let itemFilter = 'all';
+let computed = null;
+
+function esc(s){ return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function pad2(n){ return String(n).padStart(2,'0'); }
+
+function calcStats(arr){
+  if (!arr.length) return {n:0, mean:null, sd:null, min:null, max:null};
+  const mean = arr.reduce((a,b)=>a+b,0)/arr.length;
+  const sd = Math.sqrt(arr.reduce((a,b)=>a+(b-mean)**2,0)/arr.length);
+  return {n:arr.length, mean:+mean.toFixed(2), sd:+sd.toFixed(2), min:+Math.min(...arr).toFixed(2), max:+Math.max(...arr).toFixed(2)};
+}
+
+function runKalman(values, sigmas, cfg){
+  let x=0, p=0, ready=false, rejects=0, sign=0;
+  const out=[], gated=[], reset=[];
+  for (let i=0;i<values.length;i++){
+    const z = values[i];
+    const sig = sigmas ? sigmas[i] : cfg.sigma;
+    if (z == null){
+      if (ready) p += cfg.q;
+      out.push(ready ? +x.toFixed(2) : null);
+      gated.push(0); reset.push(0);
+      continue;
+    }
+    const r = Math.max(sig*sig, cfg.rmin);
+    if (!ready){
+      x = z; p = r; ready = true;
+      out.push(+x.toFixed(2)); gated.push(0); reset.push(0);
+      continue;
+    }
+    p += cfg.q;
+    const v = z - x;
+    const s = p + r;
+    if (v*v > cfg.gate*cfg.gate*s){
+      const sg = v > 0 ? 1 : -1;
+      rejects = (sg === sign) ? rejects + 1 : 1;
+      sign = sg;
+      if (rejects >= cfg.nreset){
+        x = z; p = r; rejects = 0; sign = 0;
+        out.push(+x.toFixed(2)); gated.push(1); reset.push(1);
+      } else {
+        out.push(+x.toFixed(2)); gated.push(1); reset.push(0);
+      }
+      continue;
+    }
+    rejects = 0; sign = 0;
+    const k = p / s;
+    x += k * v;
+    p *= (1 - k);
+    out.push(+x.toFixed(2)); gated.push(0); reset.push(0);
+  }
+  return {out, gated, reset};
+}
+
+function marginToBoundary(it){
+  const isT2 = it.station === 'TRAM2';
+  const sMin = 5.0, mMin = isT2 ? 15.0 : 13.0, lMin = isT2 ? 27.5 : 25.0, lMax = 100.0;
+  if (it.st !== 0 || it.size === '?') return null;
+  if (it.size === 'S') return +Math.min(it.h_lo - sMin, mMin - it.h_hi).toFixed(2);
+  if (it.size === 'M') return +Math.min(it.h_lo - mMin, lMin - it.h_hi).toFixed(2);
+  if (it.size === 'L') return +Math.min(it.h_lo - lMin, lMax - it.h_hi).toFixed(2);
+  return null;
+}
+
+function parseLogText(name, text, size, lastModified){
+  const reS = /TRAM1:\s*d=\s*(\d+|----)mm\s*\[\s*([A-Z_]+)\s*\|\s*#\s*(\d+)\]\s*TRAM2:\s*d=\s*(\d+|----)mm\s*\[\s*([A-Z_]+)\s*\|\s*#\s*(\d+)\]\s*\|\s*FSM=(\w+).*?RL26=(\d).*?LM1=\d\(([-V])\)\s+LM2=\d\(([-V])\).*?SV=\((\d+),(\d+)\)\s+Q=\((\d+),(\d+)\)\s+C1=\((\d+),(\d+)\)(?:\s+SYNC=\((\d+),(\d+)\))?\s+TRAYS=\((\d+),(\d+),(\d+)\)/;
+  const reH = /\[(TRAM[12])\].*?H0(?:\s+FIXED)?=([0-9]+(?:\.[0-9]+)?)/;
+  const reD = /\[(TRAM[12])\]\s+DO XONG\s+ticket=(\d+)\s+n=(\d+)\s+kept=(\d+)\s+d_med=([0-9.\-]+)\s+h=([0-9.\-]+)\s+\[([0-9.\-]+),([0-9.\-]+)\]\s+size=(\S+)\s+st=(\d+)\s+(\S+)(?:\s+src=(\S+))?/;
+  const reIR = /\[(TRAM[12])\]\s+IR\s+ticket=(\d+)\s+(\S+)(?:.*?t=(\d+))?/;
+  const mN = name.match(/^([A-Za-z0-9]+)_(\d{4})_(\d{2})_(\d{2})\.(\d{2})\.(\d{2})\.(\d{2})/);
+  const dtObj = mN
+    ? new Date(+mN[2], +mN[3]-1, +mN[4], +mN[5], +mN[6], +mN[7])
+    : new Date(lastModified || Date.now());
+  const timestamp = `${pad2(dtObj.getDate())}-${pad2(dtObj.getMonth()+1)}-${dtObj.getFullYear()} ${pad2(dtObj.getHours())}:${pad2(dtObj.getMinutes())}:${pad2(dtObj.getSeconds())}`;
+
+  const samples=[], items=[], irMap={}, events=[], h0=[null,null], no_frames=[0,0];
+  let h0_mode = 'D-25 mặc định', frameCount = 0;
+
+  text.split(/\r?\n/).forEach((raw, idx) => {
+    const s = raw.trim(); if (!s) return;
+    if (s.startsWith('F,')){ frameCount++; return; }
+    const m = s.match(reS);
+    if (m){
+      samples.push({
+        i: samples.length, t: +(samples.length * 0.5).toFixed(1), line: idx + 1,
+        d1: m[1]==='----'?null:+m[1], st1: m[2], c1n: +m[3],
+        d2: m[4]==='----'?null:+m[4], st2: m[5], c2n: +m[6],
+        fsm: m[7], rl: +m[8],
+        lm1: m[9]==='V'?1:0, lm2: m[10]==='V'?1:0,
+        sv1: +m[11], sv2: +m[12], q1: +m[13], q2: +m[14],
+        sync1: m[17]!=null?+m[17]:1, sync2: m[18]!=null?+m[18]:1,
+        trays: [+m[19], +m[20], +m[21]],
+      });
+      return;
+    }
+    if (s.startsWith('[')){
+      const hm = s.match(reH);
+      if (hm){
+        h0[hm[1]==='TRAM1'?0:1] = +hm[2];
+        if (s.includes('H0 FIXED')) h0_mode = 'H0 FIXED';
+        else if (s.includes('CALIB C1') && h0_mode !== 'H0 FIXED') h0_mode = 'CALIB C1';
+      }
+      const dm = s.match(reD);
+      if (dm){
+        const it = {
+          idx: samples.length, t: +(samples.length * 0.5).toFixed(1), line: idx + 1,
+          station: dm[1], ticket: +dm[2], n: +dm[3], kept: +dm[4],
+          d_med: +dm[5], h: +dm[6], h_lo: +dm[7], h_hi: +dm[8],
+          size: dm[9], st: +dm[10], action: dm[11], src: dm[12] || 'raw',
+          ir_event: null, ir_t: null,
+        };
+        it.margin = marginToBoundary(it);
+        items.push(it);
+      }
+      const im = s.match(reIR);
+      if (im){
+        const key = `${im[1]}#${im[2]}`;
+        irMap[key] = {ev: im[3], t: im[4] ? +im[4] : null};
+      }
+      if (s.includes('NO FRAMES') || s.includes('STUCK')) no_frames[s.includes('[TRAM1]')?0:1]++;
+      events.push({line: idx+1, text: s});
+    }
+  });
+
+  items.forEach(it => {
+    const rec = irMap[`${it.station}#${it.ticket}`];
+    if (rec){ it.ir_event = rec.ev; it.ir_t = rec.t; }
+  });
+
+  const defCfg = {q:0.01, rmin:1.0, gate:2.0, nreset:2, sigma:2.0};
+  const r1 = samples.map(x=>x.d1), r2 = samples.map(x=>x.d2);
+  const k1 = runKalman(r1, null, defCfg), k2 = runKalman(r2, null, defCfg);
+  const last = samples[samples.length-1];
+
+  return {
+    file: name, sortKey: dtObj.getTime(), timestamp, size_bytes: size,
+    duration_s: +(samples.length * 0.5).toFixed(1),
+    h0: [h0[0] ?? FIXED_H0[0], h0[1] ?? FIXED_H0[1]],
+    h0_mode, frameCount, no_frames,
+    stats1_raw: calcStats(r1.filter(v=>v!=null)),
+    stats1_kf: calcStats(k1.out.filter((v,i)=>v!=null && r1[i]!=null)),
+    stats2_raw: calcStats(r2.filter(v=>v!=null)),
+    stats2_kf: calcStats(k2.out.filter((v,i)=>v!=null && r2[i]!=null)),
+    fsm_end: last ? last.fsm : '-', rl_end: last ? last.rl : null,
+    sv_end: last ? [last.sv1, last.sv2] : [null, null],
+    trays_end: last ? last.trays : [0,0,0],
+    samples, items, events,
+  };
+}
+
+function getCfg(){
+  return {
+    q: Math.max(0.0001, +document.getElementById('inQ').value || 0.01),
+    rmin: Math.max(0.01, +document.getElementById('inRmin').value || 1.0),
+    gate: Math.max(0.1, +document.getElementById('inGate').value || 2.0),
+    nreset: Math.max(1, Math.round(+document.getElementById('inReset').value || 2)),
+    sigma: Math.max(0.1, +document.getElementById('inSig').value || 2.0),
+    showRaw: document.getElementById('chkRaw').checked,
+    showKf: document.getElementById('chkKf').checked,
+    showT1: document.getElementById('chkT1').checked,
+    showT2: document.getElementById('chkT2').checked,
+    showMarks: document.getElementById('chkMarks').checked,
+  };
+}
+
+function parseGT(str){
+  return str.toUpperCase().replace(/[^SML]/g, '').split('');
+}
+
+function computeSession(s){
+  const cfg = getCfg();
+  const r1 = s.samples.map(x=>x.d1), r2 = s.samples.map(x=>x.d2);
+  const k1 = runKalman(r1, null, cfg), k2 = runKalman(r2, null, cfg);
+  return {
+    cfg, t: s.samples.map(x=>x.t), r1, r2,
+    k1: k1.out, g1: k1.gated, rs1: k1.reset,
+    k2: k2.out, g2: k2.gated, rs2: k2.reset,
+    s1Raw: calcStats(r1.filter(v=>v!=null)),
+    s1Kf: calcStats(k1.out.filter((v,i)=>v!=null && r1[i]!=null)),
+    s2Raw: calcStats(r2.filter(v=>v!=null)),
+    s2Kf: calcStats(k2.out.filter((v,i)=>v!=null && r2[i]!=null)),
+    g1Cnt: k1.gated.reduce((a,b)=>a+b,0), rs1Cnt: k1.reset.reduce((a,b)=>a+b,0),
+    g2Cnt: k2.gated.reduce((a,b)=>a+b,0), rs2Cnt: k2.reset.reduce((a,b)=>a+b,0),
+  };
+}
+
+function countByStation(items, st){
+  const list = items.filter(x => x.station === st);
+  const c = {S:0, M:0, L:0, err:0, push:0, pass:0, total:list.length};
+  list.forEach(x => {
+    if (x.st !== 0 || x.size === '?') c.err++;
+    else if (c[x.size] != null) c[x.size]++;
+    if (x.action === 'PUSH') c.push++; else c.pass++;
+  });
+  return c;
+}
+
+function rebuildUIList(){
+  const sel = document.getElementById('sessionSel');
+  if (!SESSIONS.length){
+    sel.innerHTML = '<option value="">— Chưa nạp file log nào —</option>';
+    document.getElementById('emptyState').classList.remove('hidden');
+    document.getElementById('mainContent').classList.add('hidden');
+    document.getElementById('loadedInfo').textContent = 'Chưa có file nào được nạp.';
+    return;
+  }
+  SESSIONS.sort((a,b) => b.sortKey - a.sortKey);
+  if (currentIdx < 0 || currentIdx >= SESSIONS.length) currentIdx = 0;
+  sel.innerHTML = SESSIONS.map((s, i) =>
+    `<option value="${i}">${esc(s.timestamp)} | ${esc(s.file)} | ${s.samples.length} mẫu | ${s.items.length} vật</option>`
+  ).join('');
+  sel.value = currentIdx;
+  document.getElementById('loadedInfo').innerHTML = `Đã nạp <b>${SESSIONS.length}</b> phiên log (${SESSIONS.reduce((a,s)=>a+s.items.length,0)} lượt phân loại).`;
+  document.getElementById('emptyState').classList.add('hidden');
+  document.getElementById('mainContent').classList.remove('hidden');
+
+  const fmtSd = (a,b) => (a && a.n && b && b.n) ? `${a.sd} → <b>${b.sd}</b>` : '—';
+  document.getElementById('allBody').innerHTML = SESSIONS.map((s, i) => {
+    const c1 = countByStation(s.items, 'TRAM1');
+    const c2 = countByStation(s.items, 'TRAM2');
+    return `<tr style="cursor:pointer" onclick="selectSession(${i})">
+      <td class="mono"><b>${esc(s.timestamp)}</b></td>
+      <td class="mono">${esc(s.file)}</td>
+      <td>${s.samples.length}</td>
+      <td><b>${s.items.length}</b></td>
+      <td class="mono">${c1.S} / ${c1.M} / ${c1.L} / <span class="${c1.err?'bad':''}">${c1.err}</span></td>
+      <td class="mono">${c2.S} / ${c2.M} / ${c2.L} / <span class="${c2.err?'bad':''}">${c2.err}</span></td>
+      <td class="mono"><b>${c1.push}</b> / <b>${c2.push}</b></td>
+      <td class="mono">${fmtSd(s.stats1_raw, s.stats1_kf)}</td>
+      <td class="mono">${fmtSd(s.stats2_raw, s.stats2_kf)}</td>
+    </tr>`;
+  }).join('');
+}
+
+function selectSession(i){
+  currentIdx = i;
+  document.getElementById('sessionSel').value = i;
+  render();
+}
+
+function renderCards(s, c){
+  const pct = (r, k) => (r && k != null) ? `<span class="good">(-${((r-k)/r*100).toFixed(0)}%)</span>` : '';
+  const stBox = (title, route, h0, sr, sk, gc, rc, sv, nf, col) => `
+    <div class="card">
+      <h2 style="color:${col}">${title} <span style="color:var(--muted);text-transform:none">(${route} · H0=${h0}mm)</span></h2>
+      <div class="compare mono">
+        <div><div class="sub">TRƯỚC LỌC (Raw)</div><div>Mean: <b>${sr.mean ?? '—'}</b> mm</div><div>σ: <b>${sr.sd ?? '—'}</b> mm</div><div>${sr.min ?? '—'}–${sr.max ?? '—'}</div></div>
+        <div><div class="sub">SAU LỌC (Kalman)</div><div>Mean: <b>${sk.mean ?? '—'}</b> mm</div><div>σ: <b>${sk.sd ?? '—'}</b> mm ${pct(sr.sd, sk.sd)}</div><div>${sk.min ?? '—'}–${sk.max ?? '—'}</div></div>
+      </div>
+      <div class="meta"><span>SV cuối: <b>${sv ?? '—'} us</b></span><span>Gated: <b>${gc}</b></span><span>Reset mép: <b>${rc}</b></span><span>Lỗi ToF: <b>${nf}</b></span></div>
+    </div>`;
+  const c1 = countByStation(s.items, 'TRAM1'), c2 = countByStation(s.items, 'TRAM2');
+  const validCnt = s.items.filter(x => x.st === 0).length;
+  const validPct = s.items.length ? (validCnt / s.items.length * 100).toFixed(1) : '—';
+  document.getElementById('cards').innerHTML = `
+    <div class="card">
+      <h2>Phiên hiện tại</h2>
+      <div class="kpi mono">${esc(s.timestamp)}</div>
+      <div class="meta" style="margin-bottom:6px">
+        <span>File: <b class="mono">${esc(s.file)}</b></span>
+        <span>Mẫu: <b>${s.samples.length}</b> (~${s.duration_s}s)</span>
+        <span>Vật đo: <b>${s.items.length}</b> (hợp lệ: <b class="${validCnt===s.items.length?'good':'warn-txt'}">${validCnt}/${s.items.length} · ${validPct}%</b>)</span>
+        <span>Lệnh PUSH: <b>T1=${c1.push}, T2=${c2.push}</b></span>
+        <span>FSM: <b>${esc(s.fsm_end)}</b> · RL26=<b>${s.rl_end ?? '—'}</b></span>
+      </div>
+    </div>
+    ${stBox('TRAM 1', 'đẩy S', s.h0[0], c.s1Raw, c.s1Kf, c.g1Cnt, c.rs1Cnt, s.sv_end[0], s.no_frames[0], 'var(--t1)')}
+    ${stBox('TRAM 2', 'đẩy L', s.h0[1], c.s2Raw, c.s2Kf, c.g2Cnt, c.rs2Cnt, s.sv_end[1], s.no_frames[1], 'var(--t2)')}`;
+}
+
+function renderAccuracy(s){
+  const gt1 = parseGT(document.getElementById('gt1').value);
+  const gt2 = parseGT(document.getElementById('gt2').value);
+  const buildStationAcc = (st, gt, col, pushSize) => {
+    const list = s.items.filter(x => x.station === st);
+    const cnt = countByStation(s.items, st);
+    const margins = list.map(x => x.margin).filter(v => v != null);
+    const minMargin = margins.length ? Math.min(...margins).toFixed(2) : '—';
+    let gtHtml = '<div class="sub">Nhập nhãn thật ở thanh trên để tính ma trận nhầm lẫn.</div>';
+    if (gt.length && list.length){
+      const nCmp = Math.min(gt.length, list.length);
+      let ok = 0;
+      const cm = {S:{S:0,M:0,L:0,'?':0}, M:{S:0,M:0,L:0,'?':0}, L:{S:0,M:0,L:0,'?':0}};
+      for (let i=0;i<nCmp;i++){
+        const pred = (list[i].st === 0 && ['S','M','L'].includes(list[i].size)) ? list[i].size : '?';
+        cm[gt[i]][pred]++;
+        if (pred === gt[i]) ok++;
+      }
+      const acc = (ok / nCmp * 100).toFixed(1);
+      gtHtml = `<div>Độ chính xác theo nhãn: <b class="${ok===nCmp?'good':'warn-txt'}">${ok}/${nCmp} (${acc}%)</b>${gt.length!==list.length?` <span class="sub">(nhãn=${gt.length}, đo=${list.length})</span>`:''}</div>
+        <table class="cm-table mono"><thead><tr><th>Thật \\ Đo</th><th>S</th><th>M</th><th>L</th><th>?</th></tr></thead><tbody>
+        ${['S','M','L'].map(r => `<tr><th>${r}</th><td>${cm[r].S}</td><td>${cm[r].M}</td><td>${cm[r].L}</td><td class="${cm[r]['?']?'bad':''}">${cm[r]['?']}</td></tr>`).join('')}
+        </tbody></table>`;
+    }
+    const leakNote = (st === 'TRAM2' && cnt.S > 0)
+      ? `<div class="warn-txt" style="margin-top:6px;font-size:12px">Cảnh báo: Có ${cnt.S} vật S đi tới TRAM 2 (lọt qua TRAM 1) — T2 chỉ cho qua (PASS), không đẩy.</div>`
+      : '';
+    return `<div style="background:var(--panel2);border-radius:8px;padding:10px 12px">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+        <b style="color:${col}">${st} (đẩy ${pushSize})</b>
+        <span class="mono">Tổng: <b>${cnt.total}</b> · Đẩy: <b class="good">${cnt.push}</b> · Qua: <b>${cnt.pass}</b></span>
+      </div>
+      <div class="meta" style="margin-bottom:6px">
+        <span class="badge b-s">S: ${cnt.S}</span>
+        <span class="badge b-m">M: ${cnt.M}</span>
+        <span class="badge b-l">L: ${cnt.L}</span>
+        <span class="badge ${cnt.err?'b-err':'b-ok'}">Lỗi/st≠0: ${cnt.err}</span>
+        <span>Biên nhỏ nhất: <b class="mono">${minMargin} mm</b></span>
+      </div>
+      ${gtHtml}${leakNote}
+    </div>`;
+  };
+  document.getElementById('accPanel').innerHTML =
+    buildStationAcc('TRAM1', gt1, 'var(--t1)', 'S') +
+    buildStationAcc('TRAM2', gt2, 'var(--t2)', 'L');
+}
+
+function setupCanvas(id, H){
+  const cv = document.getElementById(id);
+  const dpr = window.devicePixelRatio || 1;
+  const W = cv.clientWidth || 900;
+  cv.width = W * dpr; cv.height = H * dpr;
+  const ctx = cv.getContext('2d');
+  ctx.scale(dpr, dpr);
+  ctx.clearRect(0, 0, W, H);
+  return {cv, ctx, W, H};
+}
+
+function drawLine(ctx, arr, xOf, yOf, color, width){
+  ctx.save(); ctx.strokeStyle = color; ctx.lineWidth = width; ctx.beginPath();
+  let pen = false;
+  for (let i=0;i<arr.length;i++){
+    if (arr[i] == null){ pen = false; continue; }
+    const x = xOf(i), y = yOf(arr[i]);
+    if (!pen){ ctx.moveTo(x, y); pen = true; } else ctx.lineTo(x, y);
+  }
+  ctx.stroke(); ctx.restore();
+}
+
+function drawDistChart(s, c, hoverIdx=-1){
+  const {ctx, W, H} = setupCanvas('distChart', 280);
+  const pad = {l:50, r:16, t:14, b:26}, pw = W-pad.l-pad.r, ph = H-pad.t-pad.b, n = s.samples.length;
+  if (!n){ ctx.fillStyle='#8b9bb0'; ctx.fillText('Không có dòng trạng thái TRAM1/TRAM2.', 20, 40); return; }
+  const vals = [];
+  if (c.cfg.showT1){ c.r1.forEach(v=>v!=null&&vals.push(v)); c.k1.forEach(v=>v!=null&&vals.push(v)); vals.push(s.h0[0]); }
+  if (c.cfg.showT2){ c.r2.forEach(v=>v!=null&&vals.push(v)); c.k2.forEach(v=>v!=null&&vals.push(v)); vals.push(s.h0[1]); }
+  if (!vals.length) vals.push(75, 105);
+  let yMin = Math.floor((Math.min(...vals)-3)/5)*5, yMax = Math.ceil((Math.max(...vals)+3)/5)*5;
+  if (yMax - yMin < 15){ yMin -= 5; yMax += 5; }
+  const xOf = i => pad.l + (n>1 ? i/(n-1)*pw : pw/2);
+  const yOf = v => pad.t + ph - (v-yMin)/(yMax-yMin)*ph;
+
+  ctx.strokeStyle='#1e2736'; ctx.lineWidth=1; ctx.fillStyle='#8b9bb0'; ctx.font='11px Consolas,monospace';
+  for (let k=0;k<=5;k++){
+    const v = yMin + k/5*(yMax-yMin), y = yOf(v);
+    ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(W-pad.r, y); ctx.stroke();
+    ctx.fillText(v.toFixed(0)+'mm', 4, y+4);
+  }
+  const xt = Math.min(8, n);
+  for (let k=0;k<xt;k++){ const i = Math.round(k*(n-1)/Math.max(1,xt-1)); ctx.fillText(c.t[i].toFixed(0)+'s', xOf(i)-10, H-6); }
+
+  if (c.cfg.showT1){ ctx.save(); ctx.setLineDash([5,4]); ctx.strokeStyle='rgba(56,189,248,.45)'; ctx.beginPath(); ctx.moveTo(pad.l,yOf(s.h0[0])); ctx.lineTo(W-pad.r,yOf(s.h0[0])); ctx.stroke(); ctx.restore(); }
+  if (c.cfg.showT2){ ctx.save(); ctx.setLineDash([5,4]); ctx.strokeStyle='rgba(245,158,11,.45)'; ctx.beginPath(); ctx.moveTo(pad.l,yOf(s.h0[1])); ctx.lineTo(W-pad.r,yOf(s.h0[1])); ctx.stroke(); ctx.restore(); }
+
+  if (c.cfg.showRaw){
+    if (c.cfg.showT1) drawLine(ctx, c.r1, xOf, yOf, 'rgba(56,189,248,0.32)', 1.2);
+    if (c.cfg.showT2) drawLine(ctx, c.r2, xOf, yOf, 'rgba(245,158,11,0.32)', 1.2);
+  }
+  if (c.cfg.showKf){
+    if (c.cfg.showT1) drawLine(ctx, c.k1, xOf, yOf, '#38bdf8', 2.2);
+    if (c.cfg.showT2) drawLine(ctx, c.k2, xOf, yOf, '#f59e0b', 2.2);
+  }
+  if (c.cfg.showMarks){
+    const mk = (raw, g, rs) => {
+      for (let i=0;i<n;i++){
+        if (!g[i] || raw[i]==null) continue;
+        ctx.fillStyle = rs[i] ? '#22c55e' : '#ef4444';
+        ctx.beginPath(); ctx.arc(xOf(i), yOf(raw[i]), rs[i]?4:2.8, 0, Math.PI*2); ctx.fill();
+      }
+    };
+    if (c.cfg.showT1) mk(c.r1, c.g1, c.rs1);
+    if (c.cfg.showT2) mk(c.r2, c.g2, c.rs2);
+  }
+  if (hoverIdx >= 0 && hoverIdx < n){
+    const x = xOf(hoverIdx), pt = s.samples[hoverIdx], f = v => v==null?'----':v;
+    ctx.strokeStyle='rgba(255,255,255,.45)'; ctx.beginPath(); ctx.moveTo(x,pad.t); ctx.lineTo(x,pad.t+ph); ctx.stroke();
+    document.getElementById('distTip').textContent =
+      `t=${pt.t}s (dòng ${pt.line}) | T1 Raw=${f(c.r1[hoverIdx])} → KF=${f(c.k1[hoverIdx])} mm ${c.rs1[hoverIdx]?'[RESET]':c.g1[hoverIdx]?'[GATED]':''} | T2 Raw=${f(c.r2[hoverIdx])} → KF=${f(c.k2[hoverIdx])} mm ${c.rs2[hoverIdx]?'[RESET]':c.g2[hoverIdx]?'[GATED]':''}`;
+  }
+}
+
+function drawHeightChart(s, c, hoverIdx=-1){
+  const {ctx, W, H} = setupCanvas('heightChart', 270);
+  const pad = {l:50, r:16, t:14, b:26}, pw = W-pad.l-pad.r, ph = H-pad.t-pad.b, n = s.samples.length;
+  if (!n) return;
+  const h1R = c.r1.map(v => v==null?null:+(s.h0[0]-v).toFixed(2));
+  const h1K = c.k1.map((v,i) => (v==null||c.r1[i]==null)?null:+(s.h0[0]-v).toFixed(2));
+  const h2R = c.r2.map(v => v==null?null:+(s.h0[1]-v).toFixed(2));
+  const h2K = c.k2.map((v,i) => (v==null||c.r2[i]==null)?null:+(s.h0[1]-v).toFixed(2));
+  const all = [0, 32];
+  if (c.cfg.showT1){ h1R.forEach(v=>v!=null&&all.push(v)); h1K.forEach(v=>v!=null&&all.push(v)); }
+  if (c.cfg.showT2){ h2R.forEach(v=>v!=null&&all.push(v)); h2K.forEach(v=>v!=null&&all.push(v)); }
+  s.items.forEach(it => all.push(it.h, it.h_hi));
+  const yMin = Math.min(-5, Math.floor((Math.min(...all)-2)/5)*5);
+  const yMax = Math.max(35, Math.ceil((Math.max(...all)+3)/5)*5);
+  const xOf = i => pad.l + (n>1 ? i/(n-1)*pw : pw/2);
+  const yOf = v => pad.t + ph - (v-yMin)/(yMax-yMin)*ph;
+
+  [{lo:5,hi:13,c:'rgba(56,189,248,0.06)'},{lo:13,hi:25,c:'rgba(167,139,250,0.06)'},{lo:25,hi:yMax,c:'rgba(245,158,11,0.06)'}].forEach(b => {
+    const y1 = yOf(Math.min(b.hi,yMax)), y2 = yOf(Math.max(b.lo,yMin));
+    ctx.fillStyle = b.c; ctx.fillRect(pad.l, y1, pw, Math.max(0, y2-y1));
+  });
+  ctx.strokeStyle='#1e2736'; ctx.fillStyle='#8b9bb0'; ctx.font='11px Consolas,monospace';
+  for (let v=0;v<=yMax;v+=5){
+    if (v<yMin) continue;
+    const y = yOf(v); ctx.beginPath(); ctx.moveTo(pad.l,y); ctx.lineTo(W-pad.r,y); ctx.stroke();
+    ctx.fillText(v+'mm', 6, y+4);
+  }
+  const th = [{v:5,col:'rgba(255,255,255,.28)',txt:'s_min 5'}];
+  if (c.cfg.showT1) th.push({v:13,col:'rgba(56,189,248,.55)',txt:'T1 S/M 13'},{v:25,col:'rgba(56,189,248,.55)',txt:'T1 M/L 25'});
+  if (c.cfg.showT2) th.push({v:15,col:'rgba(245,158,11,.55)',txt:'T2 S/M 15'},{v:27.5,col:'rgba(245,158,11,.55)',txt:'T2 M/L 27.5'});
+  th.forEach(t => {
+    const y = yOf(t.v); ctx.save(); ctx.setLineDash([4,4]); ctx.strokeStyle=t.col;
+    ctx.beginPath(); ctx.moveTo(pad.l,y); ctx.lineTo(W-pad.r,y); ctx.stroke();
+    ctx.fillStyle=t.col; ctx.fillText(t.txt, W-pad.r-80, y-3); ctx.restore();
+  });
+
+  if (c.cfg.showRaw){
+    if (c.cfg.showT1) drawLine(ctx, h1R, xOf, yOf, 'rgba(56,189,248,0.25)', 1.1);
+    if (c.cfg.showT2) drawLine(ctx, h2R, xOf, yOf, 'rgba(245,158,11,0.25)', 1.1);
+  }
+  if (c.cfg.showKf){
+    if (c.cfg.showT1) drawLine(ctx, h1K, xOf, yOf, '#38bdf8', 2.0);
+    if (c.cfg.showT2) drawLine(ctx, h2K, xOf, yOf, '#f59e0b', 2.0);
+  }
+
+  s.items.forEach(it => {
+    if ((it.station==='TRAM1' && !c.cfg.showT1) || (it.station==='TRAM2' && !c.cfg.showT2)) return;
+    const x = xOf(Math.min(it.idx, n-1));
+    const y = yOf(it.h), yLo = yOf(it.h_lo), yHi = yOf(it.h_hi);
+    const col = it.st !== 0 ? '#ef4444' : (it.action === 'PUSH' ? '#22c55e' : '#a78bfa');
+    ctx.strokeStyle = col; ctx.lineWidth = it.st !== 0 ? 2.6 : 2;
+    ctx.beginPath(); ctx.moveTo(x, yLo); ctx.lineTo(x, yHi); ctx.stroke();
+    ctx.fillStyle = col;
+    ctx.beginPath(); ctx.arc(x, y, it.st !== 0 ? 5.2 : 4.5, 0, Math.PI*2); ctx.fill();
+    ctx.fillText(`${it.station==='TRAM1'?'T1':'T2'}:${it.size}(${it.h})${it.action==='PUSH'?'▲':''}`, x+6, y-4);
+  });
+
+  if (hoverIdx >= 0 && hoverIdx < n){
+    const x = xOf(hoverIdx), f = v => v==null?'—':v.toFixed(2);
+    ctx.strokeStyle='rgba(255,255,255,.45)'; ctx.beginPath(); ctx.moveTo(x,pad.t); ctx.lineTo(x,pad.t+ph); ctx.stroke();
+    document.getElementById('heightTip').textContent =
+      `t=${c.t[hoverIdx]}s | h_T1 Raw=${f(h1R[hoverIdx])} → KF=${f(h1K[hoverIdx])} mm | h_T2 Raw=${f(h2R[hoverIdx])} → KF=${f(h2K[hoverIdx])} mm`;
+  }
+}
+
+function drawResidualAndState(s, c, hoverIdx=-1){
+  {
+    const {ctx, W, H} = setupCanvas('resChart', 110);
+    const pad = {l:50, r:16, t:10, b:16}, pw = W-pad.l-pad.r, ph = H-pad.t-pad.b, n = s.samples.length;
+    if (n){
+      const e1 = c.r1.map((v,i)=>(v!=null&&c.k1[i]!=null)?+(v-c.k1[i]).toFixed(2):null);
+      const e2 = c.r2.map((v,i)=>(v!=null&&c.k2[i]!=null)?+(v-c.k2[i]).toFixed(2):null);
+      const vals = [3, -3];
+      if (c.cfg.showT1) e1.forEach(v=>v!=null&&vals.push(v));
+      if (c.cfg.showT2) e2.forEach(v=>v!=null&&vals.push(v));
+      const mx = Math.max(3, Math.ceil(Math.max(...vals.map(Math.abs))));
+      const xOf = i => pad.l + (n>1?i/(n-1)*pw:pw/2);
+      const yOf = v => pad.t + ph/2 - v/mx*(ph/2);
+      ctx.strokeStyle='#2b3544'; ctx.beginPath(); ctx.moveTo(pad.l,yOf(0)); ctx.lineTo(W-pad.r,yOf(0)); ctx.stroke();
+      ctx.fillStyle='#8b9bb0'; ctx.font='10px Consolas,monospace';
+      ctx.fillText('+'+mx, 8, pad.t+8); ctx.fillText('0mm', 8, yOf(0)+3); ctx.fillText('-'+mx, 8, H-pad.b);
+      if (c.cfg.showT1) drawLine(ctx, e1, xOf, yOf, 'rgba(56,189,248,.85)', 1.3);
+      if (c.cfg.showT2) drawLine(ctx, e2, xOf, yOf, 'rgba(245,158,11,.85)', 1.3);
+      if (hoverIdx>=0 && hoverIdx<n){ ctx.strokeStyle='rgba(255,255,255,.45)'; ctx.beginPath(); ctx.moveTo(xOf(hoverIdx),pad.t); ctx.lineTo(xOf(hoverIdx),H-pad.b); ctx.stroke(); }
+    }
+  }
+  {
+    const {ctx, W, H} = setupCanvas('stateChart', 115);
+    const pad = {l:72, r:16, t:8, b:10}, pw = W-pad.l-pad.r, smp = s.samples;
+    if (!smp.length) return;
+    const rows = [
+      {name:'LM393 T1', fn:x=>x.lm1?'#38bdf8':'#16202e'},
+      {name:'LM393 T2', fn:x=>x.lm2?'#f59e0b':'#16202e'},
+      {name:'SV1 PWM',  fn:x=>x.sv1>=1500?'#22c55e':(x.sv1>0?'#a78bfa':'#16202e')},
+      {name:'SV2 PWM',  fn:x=>x.sv2>=1500?'#22c55e':(x.sv2>0?'#a78bfa':'#16202e')},
+    ];
+    const rh = (H-pad.t-pad.b)/rows.length, bw = Math.max(1.5, pw/smp.length);
+    ctx.font='11px Consolas,monospace';
+    rows.forEach((r, ri) => {
+      const y = pad.t + ri*rh;
+      ctx.fillStyle='#8b9bb0'; ctx.fillText(r.name, 6, y+rh*0.7);
+      smp.forEach((pt, i) => { ctx.fillStyle = r.fn(pt); ctx.fillRect(pad.l + i/smp.length*pw, y+3, bw+0.5, rh-6); });
+    });
+    if (hoverIdx>=0 && hoverIdx<smp.length){ const x = pad.l + hoverIdx/smp.length*pw; ctx.strokeStyle='rgba(255,255,255,.55)'; ctx.beginPath(); ctx.moveTo(x,pad.t); ctx.lineTo(x,H-pad.b); ctx.stroke(); }
+  }
+}
+
+function renderItems(s){
+  const gt1 = parseGT(document.getElementById('gt1').value);
+  const gt2 = parseGT(document.getElementById('gt2').value);
+  let i1 = 0, i2 = 0;
+  const enriched = s.items.map((it, idx) => {
+    const exp = it.station === 'TRAM1' ? gt1[i1++] : gt2[i2++];
+    return {...it, order: idx + 1, expected: exp || null};
+  });
+  const list = enriched.filter(it => {
+    if (itemFilter === 'T1') return it.station === 'TRAM1';
+    if (itemFilter === 'T2') return it.station === 'TRAM2';
+    if (itemFilter === 'PUSH') return it.action === 'PUSH';
+    if (itemFilter === 'PASS') return it.action !== 'PUSH';
+    if (itemFilter === 'ERR') return it.st !== 0;
+    return true;
+  });
+  document.getElementById('itemCount').textContent = `(${list.length}/${s.items.length} vật)`;
+  const sizeBadge = it => {
+    if (it.st !== 0 || it.size === '?') return `<span class="badge b-err">? (st=${it.st} Ambiguous)</span>`;
+    const cls = it.size==='S'?'b-s':(it.size==='M'?'b-m':'b-l');
+    return `<span class="badge ${cls}">Size ${esc(it.size)}</span>`;
+  };
+  const pushBadge = it => it.action === 'PUSH'
+    ? '<span class="badge b-push">CÓ ĐẨY (PUSH)</span>'
+    : '<span class="badge b-pass">KHÔNG ĐẨY (PASS)</span>';
+  const irBadge = it => {
+    if (!it.ir_event) return '<span class="sub">Chưa thấy IR</span>';
+    if (it.ir_event === 'PUSH') return '<span class="badge b-ok">ĐÃ KÍCH ĐẨY</span>';
+    if (it.ir_event === 'PASS') return '<span class="badge b-info">CHO QUA</span>';
+    return `<span class="badge b-warn">${esc(it.ir_event)}</span>`;
+  };
+  const marginCell = m => {
+    if (m == null) return '<span class="bad">Lệch biên</span>';
+    const cls = m < 1.0 ? 'warn-txt' : 'good';
+    return `<span class="mono ${cls}">${m >= 0 ? '+' : ''}${m.toFixed(2)} mm</span>`;
+  };
+  const gtCell = it => {
+    if (!it.expected) return '<span class="sub">—</span>';
+    const pred = it.st === 0 ? it.size : '?';
+    return pred === it.expected
+      ? `<span class="good">✓ ĐÚNG (${it.expected})</span>`
+      : `<span class="bad">✗ SAI (thật: ${it.expected})</span>`;
+  };
+
+  document.getElementById('itemBody').innerHTML = list.map(it => `
+    <tr>
+      <td class="mono">${it.order}</td>
+      <td class="mono" style="color:${it.station==='TRAM1'?'var(--t1)':'var(--t2)'}"><b>${esc(it.station)}</b></td>
+      <td class="mono">#${it.ticket}</td>
+      <td class="mono">${it.t}s</td>
+      <td class="mono">${it.n}/${it.kept}</td>
+      <td class="mono">${it.d_med.toFixed(1)}</td>
+      <td class="mono"><b>${it.h.toFixed(1)}</b> <span class="sub">(${esc(it.src)})</span></td>
+      <td class="mono">[${it.h_lo.toFixed(1)}, ${it.h_hi.toFixed(1)}]</td>
+      <td>${sizeBadge(it)}</td>
+      <td>${pushBadge(it)}</td>
+      <td>${irBadge(it)}</td>
+      <td>${marginCell(it.margin)}</td>
+      <td>${gtCell(it)}</td>
+    </tr>`).join('') || '<tr><td colspan="13" class="sub">Không có dòng DO XONG khớp bộ lọc trong phiên này.</td></tr>';
+}
+
+function render(){
+  if (currentIdx < 0 || !SESSIONS[currentIdx]) return;
+  const s = SESSIONS[currentIdx];
+  computed = computeSession(s);
+  renderCards(s, computed);
+  renderAccuracy(s);
+  drawDistChart(s, computed);
+  drawHeightChart(s, computed);
+  drawResidualAndState(s, computed);
+  renderItems(s);
+}
+
+async function loadFileList(fileList){
+  const files = Array.from(fileList).filter(f => /\.(txt|log|csv)$/i.test(f.name) && f.size > 0);
+  if (!files.length) return;
+  for (const f of files){
+    const txt = await f.text();
+    const parsed = parseLogText(f.name, txt, f.size, f.lastModified);
+    const existing = SESSIONS.findIndex(x => x.file === parsed.file);
+    if (existing >= 0) SESSIONS[existing] = parsed;
+    else SESSIONS.push(parsed);
+  }
+  currentIdx = 0;
+  rebuildUIList();
+  render();
+}
+
+document.getElementById('btnPickFiles').addEventListener('click', () => document.getElementById('inFiles').click());
+document.getElementById('btnPickDir').addEventListener('click', () => document.getElementById('inDir').click());
+document.getElementById('btnClear').addEventListener('click', () => { SESSIONS.length = 0; currentIdx = -1; rebuildUIList(); });
+document.getElementById('inFiles').addEventListener('change', e => { loadFileList(e.target.files); e.target.value = ''; });
+document.getElementById('inDir').addEventListener('change', e => { loadFileList(e.target.files); e.target.value = ''; });
+document.getElementById('sessionSel').addEventListener('change', e => selectSession(Number(e.target.value)));
+
+const dz = document.getElementById('dropzone');
+['dragenter','dragover'].forEach(ev => dz.addEventListener(ev, e => { e.preventDefault(); dz.classList.add('drag'); }));
+['dragleave','drop'].forEach(ev => dz.addEventListener(ev, e => { e.preventDefault(); dz.classList.remove('drag'); }));
+dz.addEventListener('drop', e => { if (e.dataTransfer.files.length) loadFileList(e.dataTransfer.files); });
+
+['inQ','inRmin','inGate','inReset','inSig','chkRaw','chkKf','chkT1','chkT2','chkMarks','gt1','gt2'].forEach(id => {
+  document.getElementById(id).addEventListener('input', render);
+  document.getElementById(id).addEventListener('change', render);
+});
+document.getElementById('btnResetKf').addEventListener('click', () => {
+  document.getElementById('inQ').value = '0.01';
+  document.getElementById('inRmin').value = '1.0';
+  document.getElementById('inGate').value = '2.0';
+  document.getElementById('inReset').value = '2';
+  document.getElementById('inSig').value = '2.0';
+  render();
+});
+document.querySelectorAll('#itemFilters button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    itemFilter = btn.dataset.f;
+    document.querySelectorAll('#itemFilters button').forEach(b => b.classList.toggle('active', b === btn));
+    if (SESSIONS[currentIdx]) renderItems(SESSIONS[currentIdx]);
+  });
+});
+
+['distChart','heightChart','resChart','stateChart'].forEach(id => {
+  const cv = document.getElementById(id);
+  cv.addEventListener('mousemove', e => {
+    const s = SESSIONS[currentIdx];
+    if (!s || !s.samples.length || !computed) return;
+    const rect = cv.getBoundingClientRect();
+    const padL = id === 'stateChart' ? 72 : 50, padR = 16;
+    const rel = (e.clientX - rect.left - padL) / Math.max(1, rect.width - padL - padR);
+    const idx = Math.max(0, Math.min(s.samples.length - 1, Math.round(rel * (s.samples.length - 1))));
+    drawDistChart(s, computed, idx);
+    drawHeightChart(s, computed, idx);
+    drawResidualAndState(s, computed, idx);
+  });
+});
+
+window.addEventListener('resize', render);
+</script>
+</body>
+</html>

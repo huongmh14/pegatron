@@ -184,6 +184,9 @@ class SerialState:
         if status_m:
             self._update_station_segment(1, status_m.group("s1"))
             self._update_station_segment(2, status_m.group("s2"))
+            trays = re.search(r"\bTRAYS=\((\d+),(\d+),(\d+)\)", text)
+            if trays:
+                self.trays.update(zip(("S", "M", "L"), map(int, trays.groups())))
             self._refresh_faults()
             return True
 

@@ -1,10 +1,10 @@
 /**
  * =====================================================================
- *  BANG TAI PHAN LOAI TU DONG - Raspberry Pi Pico 2 W (VL53L1X)
+ *  BANG TAI PHAN LOAI TU DONG - Raspberry Pi Pico 2 W (VL53L4CD)
  * =====================================================================
  *  Phan cung:
- *    - ToF 1 (VL53L1X) : I2C0  SDA=GP0, SCL=GP1, LPN=3V3 -> Tram 1
- *    - ToF 2 (VL53L1X) : I2C1  SDA=GP6, SCL=GP7, LPN=3V3 -> Tram 2
+ *    - ToF 1 (VL53L4CD) : I2C0  SDA=GP0, SCL=GP1, LPN=3V3 -> Tram 1
+ *    - ToF 2 (VL53L4CD) : I2C1  SDA=GP6, SCL=GP7, LPN=3V3 -> Tram 2
  *    - Servo T1/T2     : GP10/GP11 PWM 50 Hz (nguon 5V rieng, GND chung)
  *    - LM393 T1/T2 DO  : GP12/GP13 - xac nhan phoi tai vi tri day
  *
@@ -18,6 +18,8 @@
  * =====================================================================
  */
 #include <stdio.h>
+#include <atomic>
+#include "pico/mutex.h"
 #include "pico/stdlib.h"
 #include "hardware/i2c.h"
 #include "hardware/pwm.h"
@@ -28,8 +30,14 @@
 #include "pico/util/queue.h"
 #include "pegatron_monitor.h"
 #include "pegatron_local_config.h"
-#include "vl53l1x.h"
+#include "vl53l4cd.h"
+#include "tof_kalman.h"
 #include "station1_servo_trial_logic.h"
+
+#ifndef USE_FRAME_KALMAN
+#define USE_FRAME_KALMAN 1   // detector dung Kalman tung frame (tof_kalman.h); phim 'f' doi sang raw
+#endif
+static constexpr tof_kalman::Config FRAME_KALMAN_CFG{};
 
 #ifndef USE_SORTER_ENGINE
 #define USE_SORTER_ENGINE 1
@@ -64,6 +72,7 @@
 #define SOL2_PIN        11     // Servo tram 2; chung PWM slice voi GP10
 #define LM393_1_PIN     12
 #define LM393_2_PIN     13
+/* Tam comment phan cac nut nhan (chi can bang tai chay la servo day)
 #define START_PIN       19
 #define STOP_PIN        20
 #define ESTOP_PIN       21
@@ -73,6 +82,7 @@
 #ifndef ESTOP_ACTIVE_LOW
 #define ESTOP_ACTIVE_LOW 1
 #endif
+*/
 #define RELAY_PIN       26
 // -1: chua xac minh; 0: relay hut khi IN=0; 1: relay hut khi IN=1.
 // Relay dang dung tiep diem NC: hut = dung, nha = chay.
@@ -100,21 +110,17 @@ static_assert(RELAY_ACTIVE_LEVEL >= -1 && RELAY_ACTIVE_LEVEL <= 1, "RELAY_ACTIVE
 // Co cau banh rang - thanh rang: Z=20, D=6cm, hanh trinh day 6cm (~115 deg), SG90 5-6V
 // Co cau banh rang - thanh rang: Z=20, D=6cm, hanh trinh day ~7cm (~134 deg), SG90 5-6V
 #define SERVO1_HOME_US      600    // Tram 1 XUNG_BAT_DAU: vi tri goc thu gon (~9 deg)
-#define SERVO1_PUSH_US      1880   // Tram 1 XUNG_DAY_RA: day ra du 6cm (+115 deg)
 #define SERVO1_PUSH_US      2100   // Tram 1 XUNG_DAY_RA: 1880 + 220us (~+1cm -> tong ~7cm)
 #define SERVO2_HOME_US      600    // Tram 2 XUNG_BAT_DAU (tinh chinh rieng neu co khi lech)
-#define SERVO2_PUSH_US      1880   // Tram 2 XUNG_DAY_RA
 #define SERVO2_PUSH_US      2100   // Tram 2 XUNG_DAY_RA: ~7cm
 #define SERVO_INIT_MS       250    // TRE_KHOI_DONG: on dinh vi tri goc khi boot
-#define SERVO_PUSH_MS       240    // TRE_DAY_RA: pha day 6cm
-#define SERVO_RECOVER_MS    260    // TRE_THU_VE: pha rut ve goc roi ngat xung giu (detach)
 #define SERVO_PUSH_MS       300    // TRE_DAY_RA: du thoi gian day het 7cm va dut khoat
 #define SERVO_RECOVER_MS    300    // TRE_THU_VE: thu het 7cm ve goc roi ngat xung giu (detach)
 #define SERVO_MIN_US        500    // Dai xung rong SG90 (500us - 2500us)
 #define SERVO_MAX_US        2500   // SG90 toi da ~2500us; kiem tra co khi truoc khi tang PUSH
 #define LM393_CLEAR_MS      30     // Phoi da xu ly phai roi LM393 >= ms nay truoc khi nhan phoi tiep
 #define LM393_STABLE_MS     10     // LM393 phai on dinh ACTIVE >= ms nay (chong nhieu)
-#define LM393_WAIT_LIMIT_MS 4000   // Qua 4s tu luc ToF chot -> tu bo ve cu (khong khoa tram)
+#define LM393_WAIT_LIMIT_MS 4000   // Deadline from first ToF sample to IR; expiry locks this station
 static_assert(SERVO1_HOME_US >= SERVO_MIN_US && SERVO1_HOME_US <= SERVO_MAX_US, "HOME1 ngoai khoang an toan");
 static_assert(SERVO1_PUSH_US >= SERVO_MIN_US && SERVO1_PUSH_US <= SERVO_MAX_US, "PUSH1 ngoai khoang an toan");
 static_assert(SERVO2_HOME_US >= SERVO_MIN_US && SERVO2_HOME_US <= SERVO_MAX_US, "HOME2 ngoai khoang an toan");
@@ -126,27 +132,16 @@ static_assert(SERVO2_PUSH_US >= SERVO_MIN_US && SERVO2_PUSH_US <= SERVO_MAX_US, 
 #define CLEAR_COUNT         1      // So mau lien tiep thay mat bang tai de chong kich lap
 #define SENSOR_RETRY_MS     300    // Thu khoi tao lai cam bien nhanh neu nhieu I2C khi dong co chay
 #define SENSOR_TIMEOUT_MS   800    // Timeout tin hieu cam bien
+#define SENSOR_STUCK_MS     2000   // Co khung nhung khong mau hop le (vd status=2 lien tuc) -> reset XSHUT + init lai
 #define PRINT_PERIOD_MS     500    // Chu ky in trang thai (500ms de khong troi log su kien)
 #define QUEUE_SIZE          8      // So luong vat toi da trong hang doi tre di chuyen
-#define MAX_VALID_RANGE_MM  4000   // Khoang cach do toi da hop le cua VL53L1X (4m)
+#define MAX_VALID_RANGE_MM  VL53L4CD::MAX_DISTANCE_MM
 
 #if !USE_SORTER_ENGINE
 #error "Tram 1 dung SG90 + LM393, can USE_SORTER_ENGINE=1 (tranh 2 co che cung dieu khien GP10)"
 #endif
 #if USE_SORTER_ENGINE
-#define DEFAULT_H0_MM       105.0   // Moc du phong khi chua co H0 rieng cho tung tram
-#define DETECT_DELTA_MM     10.0    // Nguong phat hien vat thap hon mat bang (mm), cao hon nhieu bang trong
-#define DETECT_DELTA_TRAM2_MM 5.5   // H0=106 mm: nhan S den d=100 mm, nha khi d>=101 mm
-#define CLEAR_DELTA_MM      5.0    // Tre hysteresis mo khoa WaitClear (mm)
-#define THRESHOLD_SM_MM     7.0    // Nguong T_SM (<=7mm: S, >7mm: M)
-#define THRESHOLD_ML_MM     20.0   // Nguong T_ML (>20mm: L)
-#define L_HEIGHT_MIN_MM     25.0   // Tram 1: H0=107 mm, ToF do L o 72-81 mm -> h=26-35 mm
-#define L_HEIGHT_MAX_MM     90.0  // Chieu cao toi da size L (Tram 1)
-#define M_HEIGHT_MIN_MM     18.0   // M that 30mm, ToF do ~22 mm; M di thang
-#define M_HEIGHT_MAX_MM     L_HEIGHT_MIN_MM // L duoc xet truoc tai bien chung
-#define MIN_VALID_SAMPLES   5      // Toi thieu 5 mau hop le (~75ms @ 68Hz, dung yeu cau config_valid)
-#define S_HEIGHT_MIN_MM     10.0   // Can duoi size S o tram 1
-#define S_HEIGHT_MIN_TRAM2_MM 6.0  // Tram 2: ToF do S o 92-100 mm -> h=6-14 mm
+static constexpr int16_t TOF_OFFSET_MM[2] = {0, 0}; // additive residuals after installation, T1 then T2
 #define SOLENOID_MAX_ON_MS  600    // Chan tren thoi gian hut solenoid (ms)
 #define SOLENOID_MIN_OFF_MS 120    // Thoi gian hoi toi thieu giua hai nhip gat (ms)
 #define SOLENOID_RATED_DUTY 0.25   // Gioi han nhiet trong cua so 60s
@@ -161,6 +156,7 @@ enum StationMode {
 enum StationState {
     ST_IDLE,        // Cho vat
     ST_ACTIVE,      // Solenoid dang hut
+    ST_MEASURING,
     ST_WAIT_CLEAR   // Cho vat roi khoi vung do truoc khi nhan vat tiep theo
 };
 
@@ -175,11 +171,13 @@ struct Station {
     uint32_t      on_time_ms;      // Thoi gian Solenoid hut (ms)
 
     // --- Trang thai runtime ---
-    VL53L1X      *tof;
+    VL53L4CD      *tof;
     bool          sensor_ok;
     bool          sensor_initialized;
     bool          has_valid_target;
     uint16_t      distance_mm;
+    int16_t       offset_mm = 0;
+    uint32_t      last_frame_ms = 0;
     uint32_t      last_data_ms;
     uint32_t      last_retry_ms;
     uint8_t       hit_count;
@@ -199,6 +197,7 @@ struct Station {
     sorter_core::TriggerGeometry  geometry{};
     sorter_core::ItemDetector     detector{sorter_core::StationConfig{}};
     sorter_core::SolenoidActuator actuator{};
+    bool                          baseline_ready = false;
     uint32_t                      measurement_ticket = 0;
     uint32_t                      missed_count = 0;
     bool                          manual_test_active = false;
@@ -213,17 +212,28 @@ struct Station {
     uint8_t                       raw_status = 255;    // chan doan: range_status cuoi cung
     uint32_t                      bad_samples = 0;     // chan doan: so mau khong hop le
 #endif
+    tof_kalman::Filter            kf{FRAME_KALMAN_CFG}; // Kalman tung frame (docs/PLAN_KALMAN_TOF.md)
+    double                        kf_mm = 0.0;
 };
 
 // Web dashboard can pause sorting (belt keeps being measured, solenoids stay off).
 static bool sorting_enabled = false;
+// 'f': detector dung Kalman tung frame (1) hay raw (0). 'r': in CSV tung frame "F,t,tram,d,status,sigma,kf".
+static std::atomic<bool> frame_kalman{USE_FRAME_KALMAN != 0};
+static std::atomic<bool> frame_log{false};
 #if USE_SORTER_ENGINE
 static sorter_core::SystemFsm system_fsm;
+auto_init_mutex(station2_mutex);
+static std::atomic<sorter_core::SystemState> station_mode{sorter_core::SystemState::Init};
+struct StationControlGuard {
+    StationControlGuard() { mutex_enter_blocking(&station2_mutex); }
+    ~StationControlGuard() { mutex_exit(&station2_mutex); }
+};
 static uint32_t tray_m_count = 0;
 #endif
 
-static VL53L1X tof1(TOF1_I2C);
-static VL53L1X tof2(TOF2_I2C);
+static VL53L4CD tof1(TOF1_I2C);
+static VL53L4CD tof2(TOF2_I2C);
 
 // Tram 1 day L; tram 2 day S; M di thang.
 static Station stations[2] = {
@@ -278,7 +288,7 @@ static void solenoidSet(Station &s, bool on) {
 
 // ---------------------- Servo + LM393 (moi tram mot gate rieng) ----------------------
 static inline bool servoUsesDetach(const Station &) {
-    return true;  // Ca 2 tram: ngat xung giu sau khi thu ve goc (chong rung & nong SG90)
+    return false; // Giu xung PWM 50 Hz lien tuc tai HOME (600 us) de servo luon co luc giu ngay sau boot
 }
 
 static void servoWrite(Station &s, uint16_t us) {
@@ -344,133 +354,54 @@ static bool lm393Active(const Station &s) { return lm393Raw(s) == (LM393_ACTIVE_
 
 // Back to HOME and forget any pending item (pause, fault, E-stop, calib, sensor loss).
 static void servoAbort(Station &s) {
-    const bool was_active = (s.servo_us != 0);
-    s.servo_gate.reset();
-    s.measurement_ticket = 0;
-    if (servoUsesDetach(s)) {
-        if (was_active) {
-            servoWrite(s, s.servo_home_us);
-            sleep_ms(SERVO_RECOVER_MS);
-            servoDetach(s);
-        }
-    } else {
-        servoWrite(s, s.servo_home_us);
-    }
-}
-
-static const char *sizeName(sorter_core::Size sz);
-
-static void servoQueuePush(Station &s, bool push, uint32_t now) {
     auto &g = s.servo_gate;
-    if (g.q_count == Station1TrialGate::QUEUE_MAX) {
-        g.q_head = (g.q_head + 1) % Station1TrialGate::QUEUE_MAX;
-        --g.q_count;
-        printf("[%s] Hang doi day -> bo ve cu nhat\n", s.name);
+    const auto stage = g.stage;
+    const uint32_t now = millis();
+    const uint32_t since = stage == TrialStage::Recovery ? g.stage_since : now;
+    g.reset();
+    if (stage != TrialStage::Idle && now - since < g.recover_ms) {
+        g.stage = TrialStage::Recovery;
+        g.stage_since = since;
     }
-    const std::size_t idx = (g.q_head + g.q_count) % Station1TrialGate::QUEUE_MAX;
-    g.q_push[idx] = push;
-    g.q_ready[idx] = true;
-    g.q_time[idx] = now;
-    ++g.q_count;
+    s.measurement_ticket = 0;
+    servoApplyStage(s);
 }
 
 static void servoStep(Station &s, uint32_t now, bool enabled) {
-    const bool raw = lm393Raw(s);
-    const bool active = lm393Active(s);
-    if (raw != s.position_last_raw) {
-        s.position_last_raw = raw;
-        printf("[%s LM393] DO=%u -> %s (t=%lu ms)\n", s.name, (unsigned)raw,
-               active ? "CO VAT" : "KHONG VAT", (unsigned long)now);
-    }
-
     auto &g = s.servo_gate;
+    const bool active = lm393Active(s);
     if (!enabled) {
-        g.reset();
-        g.need_release = active;  // Neu LM393 dang dinh san luc bat, cho nha ve trong
-        servoApplyStage(s);
+        servoAbort(s);
+        g.need_release = active;
         return;
     }
-
-    // 1. Chu ky servo: Extended (PUSH) -> Recovery (HOME) -> Idle (DETACH cho ca 2 tram)
-    if (g.stage == TrialStage::Extended && now - g.stage_since >= g.push_ms) {
-        g.stage = TrialStage::Recovery;
-        g.stage_since = now;
-        printf(">>> [%s] SERVO GP%u THU VE GOC: PWM=%u us trong %lu ms\n",
-               s.name, (unsigned)s.sol_pin, (unsigned)s.servo_home_us, (unsigned long)g.recover_ms);
-    } else if (g.stage == TrialStage::Recovery && now - g.stage_since >= g.recover_ms) {
-        g.stage = TrialStage::Idle;
-        printf(">>> [%s] SERVO GP%u DAY THANH CONG -> NGAT XUNG GIU (PWM=0 us, DETACH) | Tong da day: %lu\n",
-               s.name, (unsigned)s.sol_pin, (unsigned long)s.push_count);
-    }
-
-    // 2. Tu bo ve qua han (khong khoa tram)
-    while (g.q_count > 0 && now - g.q_time[g.q_head] >= g.wait_limit_ms) {
-        g.q_head = (g.q_head + 1) % Station1TrialGate::QUEUE_MAX;
-        --g.q_count;
-        printf("[%s] Bo ve qua han >%lums (con %u ve)\n",
-               s.name, (unsigned long)g.wait_limit_ms, (unsigned)g.q_count);
-    }
-
-    // 3. Cho LM393 nha ve trong truoc khi nhan phoi tiep theo
-    if (g.need_release) {
-        if (active) {
-            g.release_timing = false;
-        } else {
-            if (!g.release_timing) { g.release_timing = true; g.release_since = now; }
-            if (now - g.release_since >= g.clear_ms) g.need_release = false;
-        }
-        servoApplyStage(s);
-        return;
-    }
-
-    // 4. Canh len LM393 (TRONG -> CO VAT, on dinh >= position_stable_ms)
-    if (!active) {
-        g.position_timing = false;
-    } else {
-        if (!g.position_timing) { g.position_timing = true; g.position_since = now; }
-        if (now - g.position_since >= g.position_stable_ms) {
-            g.position_timing = false;
-            g.need_release = true;
-            g.release_timing = false;
-            if (g.q_count == 0) {
-                const auto early = s.detector.finish_early();
-                if (early.ready &&
-                    (early.action == sorter_core::Action::Push || early.action == sorter_core::Action::Pass)) {
-                    const bool push = early.action == sorter_core::Action::Push;
-                    printf(">>> [%s] CHOT SOM TAI LM393: mau=%u (giu %u) | d_med=%.1f mm | h=%.1f mm => SIZE %s -> %s\n",
-                           s.name, (unsigned)early.total_samples, (unsigned)early.kept_samples,
-                           early.median_distance_mm, early.height_mm, sizeName(early.size),
-                           push ? "DAY (PUSH)" : "CHO QUA (PASS)");
-                    if (push) ++s.total_count;
-                    if (s.detector_cfg.station == 2 && early.size == sorter_core::Size::M) ++tray_m_count;
-                    servoQueuePush(s, push, now);
-                }
-            }
-            if (g.q_count == 0) {
-                printf(">>> [%s] LM393 THAY VAT -> KHONG DAY (hang doi rong, ToF chua chot kip)\n", s.name);
-            } else {
-                const bool push = g.q_push[g.q_head];
-                g.q_head = (g.q_head + 1) % Station1TrialGate::QUEUE_MAX;
-                --g.q_count;
-                if (!push) {
-                    printf(">>> [%s] LM393 THAY VAT -> KHONG DAY (CHO QUA) | hang doi con %u ve\n",
-                           s.name, (unsigned)g.q_count);
-                } else if (g.stage != TrialStage::Idle) {
-                    printf(">>> [%s] LM393 THAY VAT -> KHONG DAY (SERVO GP%u DANG BAN)\n",
-                           s.name, (unsigned)s.sol_pin);
-                } else {
-                    g.stage = TrialStage::Extended;
-                    g.stage_since = now;
-                    ++s.push_count;
-                    printf(">>> [%s] LM393 THAY VAT -> KICH SERVO GP%u DAY RA: PWM=%u us trong %lu ms (lan #%lu)\n",
-                           s.name, (unsigned)s.sol_pin, (unsigned)s.servo_push_us,
-                           (unsigned long)g.push_ms, (unsigned long)s.push_count);
-                }
-            }
-        }
-    }
-
+    const auto head = g.q_count ? g.q_ticket[g.q_head] : 0;
+    const bool middle = g.q_count && g.q_middle[g.q_head];
+    const auto event = g.tick(now, true, !s.manual_test_active && active);
     servoApplyStage(s);
+    const char *label = nullptr;
+    switch (event) {
+    case TrialEvent::Push:
+        label = "PUSH";
+        ++s.push_count;
+        ++s.total_count;
+        break;
+    case TrialEvent::Passed:
+        label = "PASS";
+        if (middle && s.detector_cfg.station == 2) ++tray_m_count;
+        break;
+    case TrialEvent::NotReady: label = "TOF_PENDING"; break;
+    case TrialEvent::Busy: label = "SERVO_BUSY"; break;
+    case TrialEvent::TimedOut: label = "IR_TIMEOUT"; break;
+    case TrialEvent::Unmatched: label = "IR_NO_TICKET"; break;
+    default: break;
+    }
+    if (label) {
+        if (event != TrialEvent::Push && event != TrialEvent::Passed) ++s.missed_count;
+        printf("[%s] IR ticket=%lu %s Q=%u t=%lu\n", s.name,
+               (unsigned long)head, label, (unsigned)g.q_count,
+               (unsigned long)now);
+    }
 }
 
 // Stop whatever the station is doing (solenoid release or servo home).
@@ -484,34 +415,42 @@ static void stationRelease(Station &s, uint32_t now) {
 static const char *fsmStateName(sorter_core::SystemState st);
 
 static inline bool estopTriggered() {
-    if (IGNORE_BUTTONS) return false;
-    return ESTOP_ACTIVE_LOW ? !gpio_get(ESTOP_PIN) : gpio_get(ESTOP_PIN);
+    // Tam comment phan nut nhan: luon tra false
+    // if (IGNORE_BUTTONS) return false;
+    // return ESTOP_ACTIVE_LOW ? !gpio_get(ESTOP_PIN) : gpio_get(ESTOP_PIN);
+    return false;
 }
-static inline bool stopOpen() { return !IGNORE_BUTTONS && gpio_get(STOP_PIN); }
+static inline bool stopOpen() {
+    // Tam comment phan nut nhan: luon tra false
+    // return !IGNORE_BUTTONS && gpio_get(STOP_PIN);
+    return false;
+}
 
 static void relayUpdate() {
+    station_mode.store(system_fsm.state());
     if (RELAY_ACTIVE_LEVEL < 0) return;
     static int last_level = -1;
-    const bool run = system_fsm.state() == sorter_core::SystemState::Running &&
-                     !stopOpen() && !estopTriggered();
+    const bool run = system_fsm.state() == sorter_core::SystemState::Running;
     const int level = run ? !RELAY_ACTIVE_LEVEL : RELAY_ACTIVE_LEVEL;
     gpio_set_dir(RELAY_PIN, GPIO_OUT);
     gpio_put(RELAY_PIN, level);
     if (level != last_level) {
         last_level = level;
         printf("[RELAY] GP%u=%d (%s)\n", (unsigned)RELAY_PIN, level,
-               run ? "RUN: 3.3V nha relay -> NC dong" : "STOP: 0V hut relay -> NC ho");
+               run ? "RUN: 3.3V" : "STOP: 0V");
     }
 }
 
 static const char *controlBlockReason() {
-    if (estopTriggered() || system_fsm.state() == sorter_core::SystemState::Estop) return "ESTOP_ACTIVE";
-    if (stopOpen()) return "STOP_ACTIVE";
     if (RELAY_ACTIVE_LEVEL < 0) return "RELAY_UNCONFIGURED";
     return nullptr;
 }
 
 static void pollControls(uint32_t now) {
+    (void)now;
+    system_fsm.update_inputs(false, false);
+    relayUpdate();
+    /* Tam comment phan doc nut nhan START/STOP/E-STOP
     static bool raw_start = true, stable_start = true, armed = false;
     static bool last_estop = false, last_stop = false;
     static uint32_t changed_at = 0;
@@ -526,6 +465,7 @@ static void pollControls(uint32_t now) {
     if (estop || stop) {
         sorting_enabled = false;
         relayUpdate();
+        StationControlGuard guard;
         for (Station &s : stations) {
             s.manual_test_active = false;
             stationRelease(s, now);
@@ -555,6 +495,7 @@ static void pollControls(uint32_t now) {
         armed = true;
     }
     relayUpdate();
+    */
 }
 #endif
 
@@ -579,7 +520,7 @@ static void stationManualTest(Station &s, uint32_t now) {
 }
 
 // =====================================================================
-//                       HAM CAM BIEN ToF (VL53L1X)
+//                       HAM CAM BIEN ToF (VL53L4CD)
 // =====================================================================
 static void i2cBusRecover(uint sda_pin, uint scl_pin) {
     gpio_init(sda_pin);
@@ -629,14 +570,14 @@ static bool tofInit(Station &s) {
     sleep_ms(10);
     gpio_set_dir(xshut, GPIO_IN);
     gpio_pull_up(xshut);
-    sleep_ms(5);                                   // VL53L1X boot ~1.2 ms (tBOOT), du phong
+    sleep_ms(5);                                   // VL53L4CD boot ~1.2 ms (tBOOT), du phong
     i2cBusInit(s);
     sleep_us(10);
     const unsigned sda_idle = gpio_get(s.sda_pin);
     const unsigned scl_idle = gpio_get(s.scl_pin);
-    s.sensor_initialized = s.tof->init(true);
+    s.sensor_initialized = s.tof->init();
     if (!s.sensor_initialized) {
-        printf("[%s] LOI: Khong khoi tao duoc VL53L1X tren %s (SDA=GP%u, SCL=GP%u)\n",
+        printf("[%s] LOI: Khong khoi tao duoc VL53L4CD tren %s (SDA=GP%u, SCL=GP%u)\n",
                s.name, s.i2c == i2c0 ? "I2C0" : "I2C1", s.sda_pin, s.scl_pin);
         const auto &diag = s.tof->initDiagnostic();
         printf("[%s] TOF_DIAG stage=%s model=0x%04X boot=0x%02X SDA_IDLE=%u SCL_IDLE=%u",
@@ -652,15 +593,17 @@ static bool tofInit(Station &s) {
         s.sensor_ok = false;
         return false;
     }
-    s.tof->setDistanceMode(VL53L1X::Medium);       // Che do tam trung (chinh xac cho bang tai)
-    s.tof->setMeasurementTimingBudget(15000);     // Requested budget; verify actual dataReady cadence.
-    s.tof->startContinuous(15);                   // Current driver ignores period_ms: back-to-back mode.
+    if (!s.tof->startContinuous()) {
+        printf("[%s] TOF START FAILED model=0x%04X\n", s.name, (unsigned)s.tof->initDiagnostic().model_id);
+        s.sensor_ok = false;
+        return false;
+    }
     s.sensor_ok        = true;
     s.has_valid_target = false;
     s.hit_count        = 0;
     s.clear_count      = 0;
-    s.last_data_ms     = millis();
-    printf("[%s] VL53L1X khoi tao THANH CONG!\n", s.name);
+    s.last_frame_ms = s.last_data_ms = millis();
+    printf("[%s] ToF READY model=0x%04X\n", s.name, (unsigned)s.tof->initDiagnostic().model_id);
     return true;
 }
 
@@ -668,28 +611,30 @@ static bool tofRead(Station &s) {
     if (!s.sensor_ok) return false;
 
     if (s.tof->dataReady()) {
-        uint16_t d = s.tof->read(false);
+        uint16_t d = s.tof->read();
         uint8_t status = s.tof->ranging_data.range_status;
         s.raw_mm = d;
         s.raw_status = status;
-        if (!(status == 0 && d > 0 && d < MAX_VALID_RANGE_MM)) ++s.bad_samples;
-
-        // Status == 0 la ket qua do hop le va tin cay
-        if (status == 0 && d > 0 && d < MAX_VALID_RANGE_MM) {
-            s.distance_mm = d;
-            s.has_valid_target = true;
-        } else {
-            // Khong co vat the hoac ngoai tam do
-            s.distance_mm = MAX_VALID_RANGE_MM;
-            s.has_valid_target = false;
-        }
-
-        s.last_data_ms = millis();
-        return true;
+        const int corrected = int(d) + s.offset_mm;
+        s.has_valid_target = status == 0 && d > 0 && d <= MAX_VALID_RANGE_MM &&
+                             corrected > 0 && corrected <= MAX_VALID_RANGE_MM;
+        s.distance_mm = s.has_valid_target ? static_cast<uint16_t>(corrected) : 0;
+        const uint16_t sigma = s.tof->ranging_data.sigma_mm;
+        s.kf_mm = s.kf.step(corrected, sigma, s.has_valid_target);
+        if (frame_log.load(std::memory_order_relaxed))
+            printf("F,%lu,%s,%d,%u,%u,%.2f\n", (unsigned long)millis(), s.name, corrected,
+                   unsigned(status), unsigned(sigma), s.kf_mm);
+        if (s.has_valid_target) s.last_data_ms = millis();
+        else ++s.bad_samples;
+        if (s.tof->ranging_data.frame_received) s.last_frame_ms = millis();
+        if (millis() - s.last_frame_ms <= SENSOR_TIMEOUT_MS) return true;
     }
 
-    if (millis() - s.last_data_ms > SENSOR_TIMEOUT_MS) {
-        printf("[%s] LOI: Mat tin hieu cam bien!\n", s.name);
+    if (millis() - s.last_frame_ms > SENSOR_TIMEOUT_MS) {
+        printf("[%s] TOF NO FRAMES\n", s.name);
+        s.sensor_ok = false;
+    } else if (millis() - s.last_data_ms > SENSOR_STUCK_MS) {
+        printf("[%s] TOF STUCK status=%u raw=%u -> reset\n", s.name, unsigned(s.raw_status), unsigned(s.raw_mm));
         s.sensor_ok = false;
     }
     return false;
@@ -708,91 +653,52 @@ static const char *sizeName(sorter_core::Size sz) {
     }
 }
 
-static void stationUpdate(Station &s) {
+static void stationUpdate(Station &s, sorter_core::SystemState mode) {
     const uint32_t now = millis();
-
-    // 1. Kiem tra ket noi cam bien
+    const bool outputs = !stopOpen() && !estopTriggered();
+    const bool running = outputs && mode == sorter_core::SystemState::Running && s.baseline_ready;
+    const bool manual = outputs && s.manual_test_active &&
+        (mode == sorter_core::SystemState::Idle || mode == sorter_core::SystemState::Manual);
+    const bool fresh = tofRead(s);
     if (!s.sensor_ok) {
-        if (s.servo) servoStep(s, now, system_fsm.state() == sorter_core::SystemState::Running);
-        else stationRelease(s, now);
+        servoStep(s, now, running || manual);
         s.manual_test_active = false;
         s.measurement_ticket = 0;
         s.detector.reset();
         s.state = ST_IDLE;
-        if (now - s.last_retry_ms > SENSOR_RETRY_MS) tofInit(s);
+        if (s.servo_gate.stage == TrialStage::Idle && now - s.last_retry_ms > SENSOR_RETRY_MS) tofInit(s);
         return;
     }
-
-    // 2. Do chieu cao ToF; chi xep hang doi khi phep do hop le (khong xep nhieu 1 mau)
-    if (tofRead(s)) {
-        const double sample_mm = s.has_valid_target ? static_cast<double>(s.distance_mm) : -1.0;
-        const auto res = s.detector.feed(sample_mm, now);
-        const bool running = system_fsm.state() == sorter_core::SystemState::Running;
+    if (running && fresh) {
+        const double d = frame_kalman.load(std::memory_order_relaxed) ? s.kf_mm : double(s.distance_mm);
+        const auto res = s.detector.feed(s.has_valid_target ? d : -1.0, now);
         if (res.started) {
-            printf(">>> [%s] PHAT HIEN VAT qua ToF (d=%u mm, H0=%.1f mm)\n",
-                   s.name, (unsigned)s.distance_mm, s.detector_cfg.h0_mm);
+            s.measurement_ticket = s.servo_gate.reserve(res.t0_ms);
+            printf("[%s] TOF ticket=%lu H0=%.2f d=%u t=%lu\n", s.name,
+                   (unsigned long)s.measurement_ticket, s.detector_cfg.h0_mm,
+                   (unsigned)s.distance_mm, (unsigned long)res.t0_ms);
         }
         if (res.ready) {
-            const char *act_str =
-                res.action == sorter_core::Action::Push ? "DAY (PUSH)" :
-                res.action == sorter_core::Action::Missed ? "BO LO (MISSED)" :
-                res.action == sorter_core::Action::Invalid ? "LOI DO (INVALID)" : "CHO QUA (PASS)";
-            printf(">>> [%s] DO XONG: mau=%u (giu %u) | d_med=%.1f mm | CHIEU CAO h=%.1f mm => QUYET DINH: SIZE %s -> %s [st=%u]%s\n",
-                   s.name, (unsigned)res.total_samples, (unsigned)res.kept_samples,
-                   res.median_distance_mm, res.height_mm, sizeName(res.size),
-                   act_str, (unsigned)res.status, running ? "" : " (CHI LOG - CHUA CHAY)");
-            if (running) {
-                const bool valid_decision =
-                    res.action == sorter_core::Action::Push || res.action == sorter_core::Action::Pass;
-                const bool push = res.action == sorter_core::Action::Push;
-                if (s.servo) {
-                    if (valid_decision) {
-                        servoQueuePush(s, push, now);
-                        printf(">>> [%s] HANG DOI: da xep lenh [%s] cho LM393 (dang cho: %u ve)\n",
-                               s.name, push ? "DAY" : "CHO QUA", (unsigned)s.servo_gate.q_count);
-                    }
-                } else if (push) {
-                    if (!s.actuator.enqueue(res.t0_ms, sorter_core::compute_trigger_delay_ms(s.geometry)))
-                        printf("[%s] CANH BAO: Hang doi hen gio day!\n", s.name);
-                }
-                if (push) ++s.total_count;
-                if (res.action == sorter_core::Action::Missed || res.action == sorter_core::Action::Invalid)
-                    ++s.missed_count;
-                if (s.detector_cfg.station == 2 && res.size == sorter_core::Size::M)
-                    ++tray_m_count;
-            }
+            const bool push = res.action == sorter_core::Action::Push;
+            const bool matched = s.servo_gate.complete(s.measurement_ticket, push, res.size == sorter_core::Size::M);
+            printf("[%s] DO XONG ticket=%lu n=%u kept=%u d_med=%.1f h=%.1f [%.1f,%.1f] size=%s st=%u %s src=%s\n",
+                   s.name, (unsigned long)s.measurement_ticket, (unsigned)res.total_samples,
+                   (unsigned)res.kept_samples, res.median_distance_mm, res.height_mm,
+                   res.low_height_mm, res.high_height_mm, sizeName(res.size), (unsigned)res.status,
+                   !matched ? "RETIRED" : push ? "PUSH" : "PASS",
+                   frame_kalman.load(std::memory_order_relaxed) ? "kf" : "raw");
+            if (res.action == sorter_core::Action::Invalid || res.action == sorter_core::Action::Missed)
+                ++s.missed_count;
             s.measurement_ticket = 0;
         }
     }
-
-    // 3. Cap nhat actuator FIFO + chan nhiet duty cycle
-    const bool allow_actuation =
-        system_fsm.outputs_allowed() ||
-        (system_fsm.state() == sorter_core::SystemState::Idle && s.manual_test_active);
-    if (s.servo) {
-        servoStep(s, now, allow_actuation);
-        if (s.servo_gate.stage == TrialStage::Idle) s.manual_test_active = false;
-    } else {
-    const sorter_core::ActuatorTick tick = s.actuator.tick(now, allow_actuation);
-    if (tick.changed) solenoidSet(s, tick.solenoid_on);
-    if (!tick.solenoid_on) s.manual_test_active = false;
-    if (tick.overheat_fault) {
-        system_fsm.trigger_fault(sorter_core::FaultCode::Overheat);
-        sorting_enabled = false;
-        printf("[%s] LOI QUA NHIET SOLENOID (duty=%.0f%%) -> FAULT!\n",
-               s.name, tick.duty_ratio * 100.0);
-    }
-    }
-
-    // 4. Dong bo trang thai hien thi Serial / Dashboard
-    if (stationActive(s)) {
-        s.state = ST_ACTIVE;
-    } else if (s.detector.state() == sorter_core::ItemDetector::State::WaitClear) {
-        s.state = ST_WAIT_CLEAR;
-    } else {
-        s.state = ST_IDLE;
-    }
+    servoStep(s, now, running || manual);
+    if (s.servo_gate.stage == TrialStage::Idle) s.manual_test_active = false;
+    s.state = stationActive(s) ? ST_ACTIVE :
+        s.detector.state() == sorter_core::ItemDetector::State::WaitClear ? ST_WAIT_CLEAR :
+        s.detector.state() == sorter_core::ItemDetector::State::Collecting ? ST_MEASURING : ST_IDLE;
 }
+
 #else
 static void stationUpdate(Station &s) {
     uint32_t now = millis();
@@ -894,6 +800,7 @@ static const char *stateName(StationState st) {
     switch (st) {
     case ST_IDLE:       return "IDLE";
     case ST_ACTIVE:     return "ACTIVE";
+    case ST_MEASURING:  return "MEASURE";
     case ST_WAIT_CLEAR: return "WAIT_CLR";
     }
     return "?";
@@ -914,27 +821,31 @@ static void printStatus() {
         Station &s = stations[i];
         if (!s.sensor_ok) {
             printf("%s: %s !          ", s.name, sensorErrorName(s));
-        } else if (!s.has_valid_target || s.distance_mm >= MAX_VALID_RANGE_MM) {
+        } else if (!s.has_valid_target) {
             printf("%s: d= ----mm [%-8s | #%2lu] ", s.name, stateName(s.state), (unsigned long)s.total_count);
         } else {
             printf("%s: d=%4umm [%-8s | #%2lu] ", s.name, s.distance_mm, stateName(s.state), (unsigned long)s.total_count);
         }
     }
 #if USE_SORTER_ENGINE
-    printf("| FSM=%-7s G18=%u ST19=%u SP20=%u ES21=%u G22=%u RL26=%u | LM1=%u(%c) LM2=%u(%c) | SV=(%u,%u) Q=(%u,%u)",
+    printf("| FSM=%-7s RL26=%u | LM1=%u(%c) LM2=%u(%c) | SV=(%u,%u) Q=(%u,%u) C1=(%u,%u) TRAYS=(%lu,%lu,%lu)",
            fsmStateName(system_fsm.state()),
+           /* Tam comment phan doc trang thai nut nhan
            (unsigned)gpio_get(18),
            (unsigned)gpio_get(START_PIN),
            (unsigned)gpio_get(STOP_PIN),
            (unsigned)gpio_get(ESTOP_PIN),
            (unsigned)gpio_get(22),
+           */
            RELAY_ACTIVE_LEVEL >= 0 ? (unsigned)gpio_get_out_level(RELAY_PIN) : 0u,
            (unsigned)lm393Raw(stations[0]), lm393Active(stations[0]) ? 'V' : '-',
            (unsigned)lm393Raw(stations[1]), lm393Active(stations[1]) ? 'V' : '-',
            (unsigned)stations[0].servo_us,
            (unsigned)stations[1].servo_us,
            (unsigned)stations[0].servo_gate.q_count,
-           (unsigned)stations[1].servo_gate.q_count);
+           (unsigned)stations[1].servo_gate.q_count,
+           (unsigned)stations[0].baseline_ready, (unsigned)stations[1].baseline_ready,
+           (unsigned long)stations[1].total_count, (unsigned long)tray_m_count, (unsigned long)stations[0].total_count);
 #endif
     printf("\n");
 }
@@ -942,7 +853,7 @@ static void printStatus() {
 // =====================================================================
 //                       MAIN
 // =====================================================================
-// Only core 0 reads the stations or changes an output. Core 1 owns CYW43/lwIP.
+// Core 0 owns station 1 and controls. Core 1 owns station 2 and the optional network.
 static queue_t snapshot_queue, command_queue, ack_queue;
 alignas(32) static uint32_t network_stack[2048];
 
@@ -1000,6 +911,7 @@ static void answerCommand(const pegatron_command &command, const char *reason) {
 static void runCommands() {
     pegatron_command command;
     while (queue_try_remove(&command_queue, &command)) {
+        StationControlGuard guard;
         const char *reason = denyReason(command.action, command.station);
         if (!reason) {
             const uint32_t now = millis();
@@ -1009,9 +921,11 @@ static void runCommands() {
                     system_fsm.request_reset(false);
                 }
                 system_fsm.request_start();
+                relayUpdate();
                 sorting_enabled = (system_fsm.state() == sorter_core::SystemState::Running);
             } else if (command.action == PEGATRON_PAUSE) {
                 system_fsm.request_stop();
+                relayUpdate();
                 sorting_enabled = false;
                 for (Station &s : stations) {  // Release at once, drop pending delayed pushes.
                     s.manual_test_active = false;
@@ -1097,20 +1011,30 @@ static pegatron_snapshot makeSnapshot() {
     return snapshot;
 }
 
-static void networkWorker() {
+const bool network_enabled = (ENABLE_WIFI != 0) && (PEGATRON_WIFI_SSID[0] != '\0');
+static std::atomic<bool> station2_started{false};
+
+static void station2Worker() {
     const pegatron_settings settings = {
         "pico-01", PEGATRON_WIFI_SSID, PEGATRON_WIFI_PASSWORD, PEGATRON_BROKER_IPV4,
         "pico-01", PEGATRON_MQTT_PASSWORD, 1883, &command_queue, &ack_queue
     };
-    if (!pegatron_monitor_init(&settings)) {
-        while (true) sleep_ms(1000);
-    }
+    const bool online = network_enabled && pegatron_monitor_init(&settings);
+    station2_started.store(true);
     pegatron_snapshot snapshot{};
     pegatron_snapshot next{};
     bool have_snapshot = false;
     uint32_t last_blink = 0;
     bool led_state = false;
     while (true) {
+        {
+            StationControlGuard guard;
+            stationUpdate(stations[1], station_mode.load());
+        }
+        if (!online) {
+            sleep_us(300);
+            continue;
+        }
         bool changed = false;
         while (queue_try_remove(&snapshot_queue, &next)) {
             changed |= !have_snapshot || next.mode != snapshot.mode || next.estop != snapshot.estop ||
@@ -1144,57 +1068,10 @@ static const char *fsmStateName(sorter_core::SystemState st) {
     return "?";
 }
 
-static void runCalibC1() {
-    const bool was_running = (system_fsm.state() == sorter_core::SystemState::Running);
-    if (was_running) {
-        system_fsm.request_stop();
-        sorting_enabled = false;
-    }
-    const uint32_t t_now = millis();
-    for (Station &s : stations) {
-        s.manual_test_active = false;
-        stationRelease(s, t_now);
-    }
-
-    printf("[CLI] Dang thu 30 mau bang tai trong cho C1 (toi da 2.5s)...\n");
-    constexpr std::size_t C1_TARGET = 30;
-    double samples[2][C1_TARGET]{};
-    std::size_t count[2]{};
-    const uint32_t t_start = millis();
-
-    while ((count[0] < C1_TARGET || count[1] < C1_TARGET) &&
-           (millis() - t_start < 2500)) {
-        for (int i = 0; i < 2; ++i) {
-            if (stations[i].sensor_ok && count[i] < C1_TARGET && tofRead(stations[i]) &&
-                stations[i].has_valid_target) {
-                samples[i][count[i]++] = static_cast<double>(stations[i].distance_mm);
-            }
-        }
-        sleep_ms(2);
-    }
-
-    for (int i = 0; i < 2; ++i) {
-        Station &s = stations[i];
-        if (count[i] == 0) {
-            printf("[%s] CALIB C1 BO QUA: khong co du lieu ToF\n", s.name);
-            continue;
-        }
-        const auto res = sorter_core::compute_c1_baseline(samples[i], count[i], 1.0);
-        if (res.h0_mm < 75.0 || res.h0_mm > 120.0) {
-            printf("[%s] CALIB C1 BO QUA: H0=%.1fmm bat thuong (co vat che ToF luc bat nguon?) -> giu H0=%.1fmm\n",
-                   s.name, res.h0_mm, s.detector_cfg.h0_mm);
-            continue;
-        }
-        printf("[%s] CALIB C1 (%u mau): H0=%.1fmm, sigma0=%.2fmm -> %s\n",
-               s.name, (unsigned)res.valid_count, res.h0_mm, res.sigma_mm,
-               res.ok ? "DAT" : "NHIEU (>1mm)");
-        s.detector_cfg.h0_mm = res.h0_mm;
-        s.detector.set_config(s.detector_cfg);
-    }
-
-    if (was_running && !controlBlockReason()) {
-        system_fsm.request_start();
-        sorting_enabled = (system_fsm.state() == sorter_core::SystemState::Running);
+static void reportFixedH0() {
+    for (const Station &s : stations) {
+        printf("[%s] H0 FIXED=%.2fmm ready=%u; auto C1 disabled\n",
+               s.name, s.detector_cfg.h0_mm, unsigned(s.baseline_ready));
     }
 }
 
@@ -1205,7 +1082,7 @@ static bool applyStationConfig(double l_min, double l_max, double m_min, double 
         !sorter_core::is_finite(l_min) || !sorter_core::is_finite(l_max) ||
         !sorter_core::is_finite(m_min) || !sorter_core::is_finite(m_max) ||
         l_min < 0.0 || l_min >= l_max || l_max > 300.0 ||
-        m_min <= S_HEIGHT_MIN_MM || m_min >= m_max || m_max > 300.0 ||
+        m_min <= stations[1].detector_cfg.s_min_mm || m_min >= m_max || m_max > 300.0 ||
         s1_on < 50 || s1_on > 600 ||
         s2_on < 50 || s2_on > 600 ||
         s1_td != 0 || s2_td != 0 ||  // LM393 xac nhan vi tri; do tre ToF khong dung
@@ -1244,8 +1121,46 @@ static bool applyStationConfig(double l_min, double l_max, double m_min, double 
     return true;
 }
 
+// Reference is measured from the sensor face to a stationary matte target, in mm.
+static bool checkOffset(unsigned station, unsigned reference) {
+    if (station < 1 || station > 2 || reference < 50 || reference > 200 ||
+        system_fsm.state() != sorter_core::SystemState::Idle) return false;
+    for (const Station &s : stations) {
+        if (s.manual_test_active || s.servo_gate.stage != TrialStage::Idle) return false;
+    }
+    Station &s = stations[station - 1];
+    if (!s.sensor_ok) return false;
+    double raw[31];
+    size_t n = 0;
+    const uint32_t start = millis();
+    tofRead(s); // discard a frame that may predate placement of the reference
+    while (n < 31 && millis() - start < 2500 && s.sensor_ok) {
+        if (tofRead(s) && s.raw_status == 0 && s.raw_mm > 0 && s.raw_mm <= MAX_VALID_RANGE_MM)
+            raw[n++] = s.raw_mm;
+        sleep_ms(2);
+    }
+    if (n != 31) {
+        printf("[%s] OFFSET REFUSED valid=%u/31\n", s.name, (unsigned)n);
+        return false;
+    }
+    const double median = sorter_core::median_of(raw, n);
+    const double iqr = raw[23] - raw[7];
+    const int offset = int(reference) - int(median);
+    if (iqr > 3 || offset < -20 || offset > 20) {
+        printf("[%s] OFFSET REFUSED raw_med=%.1f IQR=%.1f ref=%u\n", s.name, median, iqr, reference);
+        return false;
+    }
+    if (offset != s.offset_mm) {
+        printf("[%s] OFFSET REFUSED: fixed H0 requires updating H0 and offset together in source\n", s.name);
+        return false;
+    }
+    printf("[%s] OFFSET CHECK ref=%u raw_med=%.1f IQR=%.1f offset_mm=%+d unchanged\n",
+           s.name, reference, median, iqr, offset);
+    return true;
+}
+
 static void handleSerialCommands() {
-    static bool reading_cfg = false;
+    static char reading_cfg = 0;
     static char cfg_buf[128]{};
     static size_t cfg_len = 0;
 
@@ -1257,8 +1172,14 @@ static void handleSerialCommands() {
                 cfg_buf[cfg_len] = '\0';
                 double v1 = 0.0, v2 = 0.0, v3 = 0.0, v4 = 0.0;
                 unsigned long a = 0, b = 0, c = 0, d = 0, e = 0;
+                StationControlGuard guard;
                 bool ok = false;
-                if (sscanf(cfg_buf, "%lf %lf %lf %lf %lu %lu %lu %lu %lu",
+                if (reading_cfg == 'o') {
+                    unsigned station = 0, reference = 0;
+                    char extra = 0;
+                    ok = sscanf(cfg_buf, "%u %u %c", &station, &reference, &extra) == 2 &&
+                         checkOffset(station, reference);
+                } else if (sscanf(cfg_buf, "%lf %lf %lf %lf %lu %lu %lu %lu %lu",
                            &v1, &v2, &v3, &v4, &a, &b, &c, &d, &e) == 9) {
                     ok = applyStationConfig(v1, v2, v3, v4,
                                             (uint32_t)a, (uint32_t)b,
@@ -1284,16 +1205,25 @@ static void handleSerialCommands() {
     if (ch == PICO_ERROR_TIMEOUT || ch == '\r' || ch == '\n') return;
 
     const uint32_t now = millis();
-    if (ch == 'k' || ch == 'K') {
-        reading_cfg = true;
+    StationControlGuard guard;
+    if (ch == 'k' || ch == 'K' || ch == 'o') {
+        reading_cfg = static_cast<char>(ch);
         cfg_len = 0;
         return;
     }
-    if (ch == 'c' || ch == 'C') {
-        runCalibC1();
+    if (ch == 'f' || ch == 'r') {
+        std::atomic<bool> &flag = ch == 'f' ? frame_kalman : frame_log;
+        flag.store(!flag.load());   // khong reset detector: giu ve servo dang cho
+        printf("# KALMAN detector=%s framelog=%u Q=%.3f Rmin=%.2f gate=%.1f n_reset=%u H0=(%.2f,%.2f)\n",
+               frame_kalman.load() ? "kf" : "raw", unsigned(frame_log.load()), FRAME_KALMAN_CFG.q_mm2,
+               FRAME_KALMAN_CFG.r_min_mm2, FRAME_KALMAN_CFG.gate, FRAME_KALMAN_CFG.n_reset,
+               stations[0].detector_cfg.h0_mm, stations[1].detector_cfg.h0_mm);
+    } else if (ch == 'c' || ch == 'C') {
+        reportFixedH0();
     } else if (ch == 'p' || ch == 'P') {
         if (system_fsm.state() == sorter_core::SystemState::Running) {
             system_fsm.request_stop();
+            relayUpdate();
             sorting_enabled = false;
             for (Station &s : stations) {
                 s.manual_test_active = false;
@@ -1311,6 +1241,7 @@ static void handleSerialCommands() {
                 system_fsm.request_reset(false);
             }
             const auto r = system_fsm.request_start();
+            relayUpdate();
             sorting_enabled = (system_fsm.state() == sorter_core::SystemState::Running);
             printf("[CLI] -> START: %s (%s)\n", r.ok ? "RUNNING" : "TU CHOI", r.reason);
         }
@@ -1331,29 +1262,29 @@ static void handleSerialCommands() {
         }
         stationManualTest(s, now);
     } else if (ch == 's' || ch == 'S') {
-        printf("[STATUS] FSM=%s | H0=(%.1f, %.1f) L=[%.1f,%.1f] M=[%.1f,%.1f] | S1=(on=%lu,td=%lu) S2=(on=%lu,td=%lu) | ",
+        printf("[STATUS] FSM=%s | H0=(%.2f, %.2f) L1=[%.1f,%.1f] M2=[%.1f,%.1f] | S1=(on=%lu,td=%lu) S2=(on=%lu,td=%lu) | ",
                fsmStateName(system_fsm.state()),
                stations[0].detector_cfg.h0_mm, stations[1].detector_cfg.h0_mm,
                stations[0].detector_cfg.l_min_mm, stations[0].detector_cfg.l_max_mm,
-               stations[0].detector_cfg.m_min_mm, stations[0].detector_cfg.m_max_mm,
+               stations[1].detector_cfg.m_min_mm, stations[1].detector_cfg.m_max_mm,
                (unsigned long)stations[0].on_time_ms, (unsigned long)stations[0].travel_delay_ms,
                (unsigned long)stations[1].on_time_ms, (unsigned long)stations[1].travel_delay_ms);
         printf("T1(tot=%lu,push=%lu) T2(tot=%lu,push=%lu,miss=%lu)\n",
                (unsigned long)stations[0].total_count, (unsigned long)stations[0].push_count,
                (unsigned long)stations[1].total_count, (unsigned long)stations[1].push_count,
                (unsigned long)stations[1].missed_count);
-        printf("[TOF1] raw=%u status=%u bad=%lu det_state=%u H0=%.1f missed=%lu\n",
-               (unsigned)stations[0].raw_mm, (unsigned)stations[0].raw_status,
-               (unsigned long)stations[0].bad_samples, (unsigned)stations[0].detector.state(),
-               stations[0].detector_cfg.h0_mm, (unsigned long)stations[0].missed_count);
         for (const Station &s : stations) {
+            printf("[%s TOF] raw=%u offset_mm=%+d d=%u status=%u sigma_mm=%.2f bad=%lu H0=%.2f C1=%u\n",
+                   s.name, unsigned(s.raw_mm), int(s.offset_mm), unsigned(s.distance_mm),
+                   unsigned(s.raw_status), double(s.tof->ranging_data.sigma_mm),
+                   (unsigned long)s.bad_samples, s.detector_cfg.h0_mm, unsigned(s.baseline_ready));
             printf("[%s SERVO] LM393_DO=%u active=%u stage=%u pulse=%u us (HOME=%u PUSH=%u) push_ms=%lu miss=%lu\n",
                    s.name, (unsigned)lm393Raw(s), (unsigned)lm393Active(s), (unsigned)s.servo_gate.stage,
                    (unsigned)s.servo_us, (unsigned)s.servo_home_us, (unsigned)s.servo_push_us,
                    (unsigned long)s.servo_gate.push_ms, (unsigned long)s.missed_count);
         }
     } else if (ch == '?' || ch == 'h' || ch == 'H') {
-        printf("[CLI] c=Calib H0 | p=Pause/Run | 1/2=Test servo | s=Status | k <l_min> <l_max> <m_min> <m_max> <s1_on> 0 <s2_on> 0 <off>\n");
+        printf("[CLI] o <tram> <mm>=check offset in IDLE | c=Show fixed H0 | p=Pause/Run | 1/2=Test servo | s=Status | f=Kalman/raw | r=Frame log | k<l_min> <l_max> <m_min> <m_max> <s1_on> 0 <s2_on> 0 <off>\n");
     }
 }
 #endif
@@ -1362,15 +1293,17 @@ int main() {
     stdio_init_all();
 
 #if USE_SORTER_ENGINE
+    /* Tam comment phan khoi tao chan nut nhan (chi can bang tai chay la servo day)
     const uint input_pins[] = {18, START_PIN, STOP_PIN, ESTOP_PIN, 22};
     for (const uint pin : input_pins) {
         gpio_init(pin);
         gpio_set_dir(pin, GPIO_IN);
         gpio_pull_up(pin);
     }
+    */
     if (RELAY_ACTIVE_LEVEL >= 0) {
         gpio_init(RELAY_PIN);
-        gpio_put(RELAY_PIN, RELAY_ACTIVE_LEVEL);
+        gpio_put(RELAY_PIN, !RELAY_ACTIVE_LEVEL);  // Xuat 3.3V ngay khi boot de mo relay luon
         gpio_set_dir(RELAY_PIN, GPIO_OUT);
     }
 #endif
@@ -1380,7 +1313,7 @@ int main() {
     printf("   BANG TAI PHAN LOAI TU DONG - Raspberry Pi Pico 2 W   \n");
     printf("=======================================================\n");
 #if USE_SORTER_ENGINE
-    printf("[CLI] c=Calib H0 | p=Pause/Run | 1/2=Test servo | s=Status\n");
+    printf("[CLI] o <tram> <mm>=check offset in IDLE | c=Show fixed H0 | p=Pause/Run | 1/2=Test servo | s=Status\n");
 #endif
 
     for (int i = 0; i < 2; i++) {
@@ -1389,28 +1322,12 @@ int main() {
         s.distance_mm = MAX_VALID_RANGE_MM;
         s.has_valid_target = false;
         s.total_count = 0;
+        s.offset_mm = TOF_OFFSET_MM[i];
         s.q_head = s.q_tail = s.q_count = 0;
 #if USE_SORTER_ENGINE
-        const int configured_ref = (i == 0) ? PEGATRON_REFERENCE_1_MM : PEGATRON_REFERENCE_2_MM;
-        const double ref_mm = configured_ref > 0 ? static_cast<double>(configured_ref) : DEFAULT_H0_MM;
-        sorter_core::StationConfig cfg{};
-        cfg.station = static_cast<unsigned>(i + 1);
-        cfg.h0_mm = ref_mm;
-        cfg.detect_delta_mm = (i == 0) ? DETECT_DELTA_MM : DETECT_DELTA_TRAM2_MM;
-        cfg.clear_delta_mm = CLEAR_DELTA_MM;
-        cfg.threshold_sm_mm = THRESHOLD_SM_MM;
-        cfg.threshold_ml_mm = THRESHOLD_ML_MM;
-        cfg.use_ranges = true;
-        cfg.l_min_mm = L_HEIGHT_MIN_MM;
-        cfg.l_max_mm = L_HEIGHT_MAX_MM;
-        cfg.m_min_mm = M_HEIGHT_MIN_MM;
-        cfg.m_max_mm = M_HEIGHT_MAX_MM;
-        cfg.s_min_mm = (i == 0) ? S_HEIGHT_MIN_MM : S_HEIGHT_MIN_TRAM2_MM;
-        cfg.min_valid_samples = MIN_VALID_SAMPLES;
-        cfg.clear_samples = 2;
-        cfg.max_valid_distance_mm = static_cast<double>(MAX_VALID_RANGE_MM);
-        s.detector_cfg = cfg;
-        if (!s.detector.set_config(s.detector_cfg)) {
+        s.detector_cfg = sorter_core::conveyor_config(i + 1, sorter_core::FIXED_H0_MM[i]);
+        s.baseline_ready = s.detector.set_config(s.detector_cfg);
+        if (!s.baseline_ready) {
             printf("[%s] LOI CAU HINH ItemDetector (h0=%.1f min_samples=%u)!\n",
                    s.name, s.detector_cfg.h0_mm, (unsigned)s.detector_cfg.min_valid_samples);
         }
@@ -1430,11 +1347,15 @@ int main() {
 #if USE_SORTER_ENGINE
     system_fsm.init_ok();
     sorting_enabled = (system_fsm.state() == sorter_core::SystemState::Running);
-    // No fixed reference -> measure H0 on the EMPTY belt at boot (82 mm default is rarely right).
-    if (PEGATRON_REFERENCE_1_MM <= 0 || PEGATRON_REFERENCE_2_MM <= 0) {
-        printf("[BOOT] De BANG TAI TRONG: tu do H0...\n");
-        runCalibC1();
+    reportFixedH0();
+    if (network_enabled) {
+        queue_init(&snapshot_queue, sizeof(pegatron_snapshot), 4);
+        queue_init(&command_queue, sizeof(pegatron_command), 4);
+        queue_init(&ack_queue, sizeof(pegatron_ack), 4);
+        flash_safe_execute_core_init();
     }
+    multicore_launch_core1_with_stack(station2Worker, network_stack, sizeof network_stack);
+    while (!station2_started.load()) tight_loop_contents();
 #if AUTO_START_ON_BOOT
     {
         const bool estop = estopTriggered();
@@ -1451,14 +1372,6 @@ int main() {
 #endif
 #endif
 
-    const bool network_enabled = (ENABLE_WIFI != 0) && (PEGATRON_WIFI_SSID[0] != '\0');
-    if (network_enabled) {
-        queue_init(&snapshot_queue, sizeof(pegatron_snapshot), 4);
-        queue_init(&command_queue, sizeof(pegatron_command), 4);
-        queue_init(&ack_queue, sizeof(pegatron_ack), 4);
-        flash_safe_execute_core_init();  // Lets core 1 save Wi-Fi credentials to flash.
-        multicore_launch_core1_with_stack(networkWorker, network_stack, sizeof network_stack);
-    }
     uint32_t last_print = 0, last_snapshot = 0;
 
     while (true) {
@@ -1466,21 +1379,22 @@ int main() {
         pollControls(millis());
         handleSerialCommands();
 #endif
-        stationUpdate(stations[0]);
-        stationUpdate(stations[1]);
+        stationUpdate(stations[0], system_fsm.state());
 
         uint32_t now = millis();
-        if (now - last_print >= PRINT_PERIOD_MS) {
+        if (now - last_print >= PRINT_PERIOD_MS && mutex_try_enter(&station2_mutex, nullptr)) {
             last_print = now;
             printStatus();
+            mutex_exit(&station2_mutex);
         }
         if (network_enabled) runCommands();
 #if USE_SORTER_ENGINE
         pollControls(millis());
 #endif
-        if (network_enabled && now - last_snapshot >= 100) {
+        if (network_enabled && now - last_snapshot >= 100 && mutex_try_enter(&station2_mutex, nullptr)) {
             last_snapshot = now;
             const auto snapshot = makeSnapshot();
+            mutex_exit(&station2_mutex);
             queue_try_add(&snapshot_queue, &snapshot);
         }
     }

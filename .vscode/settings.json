@@ -1,4 +1,5 @@
 {
+    "vscode-serial-monitor.logFileDirectory": "D:/workspace/Pegatron/BangTaiPhanLoai/logs/serial",
     "cmake.showSystemKits": false,
     "cmake.options.statusBarVisibility": "hidden",
     "cmake.options.advanced": {

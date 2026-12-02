@@ -38,13 +38,13 @@ constexpr bool test_classify_and_route() noexcept {
         if (classify(50.0, 40.0, bad) != Size::Invalid) return false;
     }
 
-    // Routing matrix: station 1 pushes L, station 2 pushes S, M passes.
-    if (route(Size::S, 1) != Action::Pass) return false;
-    if (route(Size::S, 2) != Action::Push) return false;
+    // Routing matrix: station 1 pushes S, station 2 pushes L, M passes.
+    if (route(Size::S, 1) != Action::Push) return false;
+    if (route(Size::S, 2) != Action::Missed) return false;
     if (route(Size::M, 1) != Action::Pass) return false;
     if (route(Size::M, 2) != Action::Pass) return false;
-    if (route(Size::L, 1) != Action::Push) return false;
-    if (route(Size::L, 2) != Action::Missed) return false;
+    if (route(Size::L, 1) != Action::Pass) return false;
+    if (route(Size::L, 2) != Action::Push) return false;
     if (route(Size::Invalid, 1) != Action::Invalid) return false;
     if (route(Size::Invalid, 2) != Action::Invalid) return false;
     if (route(Size::M, 0) != Action::Invalid) return false;
@@ -120,7 +120,63 @@ constexpr bool complete_passage_trims_before_sorting() {
     const auto r = d.feed(100, 110);
     return r.ready && r.total_samples == 10 && r.kept_samples == 6 &&
            r.median_distance_mm == 65 && r.height_mm == 35 &&
-           r.action == Action::Push && d.state() == ItemDetector::State::Idle;
+           r.status == MeasurementStatus::Ambiguous && r.action == Action::Invalid && d.state() == ItemDetector::State::Idle;
+}
+
+constexpr bool fixed_baselines_measure_objects_from_startup() {
+    if (!approx_eq(FIXED_H0_MM[0], 98.90) || !approx_eq(FIXED_H0_MM[1], 100.10)) return false;
+    for (unsigned station = 1; station <= 2; ++station) {
+        const auto cfg = conveyor_config(station, FIXED_H0_MM[station - 1]);
+        ItemDetector detector(StationConfig{});
+        if (!detector.set_config(cfg)) return false;
+        const double distance = station == 1 ? 68.0 : 90.0;
+        const double height = station == 1 ? 30.9 : 10.1;
+        for (unsigned pass = 0; pass < 2; ++pass) {
+            const std::uint32_t start = pass * 1000;
+            for (std::uint32_t i = 0; i < 10; ++i) {
+                const auto r = detector.feed(distance, start + i * 15);
+                if (r.ready || r.started != (i == 2)) return false;
+            }
+            for (std::uint32_t i = 10; i < 13; ++i)
+                if (detector.feed(98, start + i * 15).ready) return false;
+            const auto r = detector.feed(98, start + 195);
+            if (!r.ready || r.status != MeasurementStatus::Valid ||
+                !approx_eq(r.height_mm, height) || r.size != (station == 1 ? Size::L : Size::S)) return false;
+            detector.reset();
+        }
+    }
+    return true;
+}
+
+constexpr bool station_2_s_and_m_calibration() {
+    const auto cfg = conveyor_config(2, 106);
+    for (double height : {20.3, 15.2, 14.8, 6.2, 6.8, 8.0, 7.4, 11.0, 10.9, 24.4}) {
+        const auto expected_size = height >= 15 ? Size::M : Size::S;
+        const auto expected_action = height >= 15 ? Action::Pass : Action::Missed;  // S is pushed by station 1
+        ItemDetector d(cfg);
+        for (std::uint32_t i = 0; i < 10; ++i) {
+            const auto r = d.feed(106 - height, i * 15);
+            if (r.started != (i == 2) || r.ready) return false;
+        }
+        for (std::uint32_t i = 10; i < 13; ++i)
+            if (d.feed(106, i * 15).ready) return false;
+        const auto result = d.feed(106, 195);
+        if (result.status != MeasurementStatus::Valid || result.size != expected_size ||
+            result.action != expected_action) return false;
+    }
+    ItemDetector d(cfg);
+    if (d.feed(97, 0).started || d.feed(97, 15).started || !d.feed(97, 30).started) return false;
+    // One S crosses the beam with brief excursions towards the empty belt.
+    std::uint32_t t = 30;
+    for (double mm : {98,98,99,98,100,101,102,103,102,97,98,98,99,98,102,102,102}) {
+        const auto sample = d.feed(mm, t += 15);
+        if (sample.started || sample.ready) return false;
+    }
+    const auto result = d.feed(102, t += 15);
+    // Middle samples span both S and the empty-belt range: exclude this uncertain item.
+    return result.ready && result.status == MeasurementStatus::Ambiguous &&
+           result.action == Action::Invalid && !d.feed(92, t + 15).started &&
+           !d.feed(92, t + 30).started && d.feed(92, t + 45).started;
 }
 
 constexpr bool two_stations_route_each_size() {
@@ -215,7 +271,17 @@ constexpr bool configuration_and_boundaries() {
 
 static_assert(test_classify_and_route());
 static_assert(test_height_and_median());
+constexpr bool kalman_gates_outliers() {
+    const double s[] = {62, 63, 64, 80, 0};  // 80 and 0 are > 3*sigma from the median
+    return approx_eq(kalman_of(s, 5, 63.5, 4.0), (63.5 + 62 + 63 + 64) / 4.0) &&
+           approx_eq(kalman_of(s, 3, 63.0, 4.0), 63.0) &&
+           !is_finite(kalman_of(s, 3, 63.0, 0.0));
+}
+
+static_assert(kalman_gates_outliers());
 static_assert(complete_passage_trims_before_sorting());
+static_assert(station_2_s_and_m_calibration());
+static_assert(fixed_baselines_measure_objects_from_startup());
 static_assert(two_stations_route_each_size());
 static_assert(invalid_samples_keep_temporal_slots());
 static_assert(short_and_corrupt_sessions_are_invalid());

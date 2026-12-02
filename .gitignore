@@ -5,3 +5,4 @@ __pycache__/
 *.pyc
 dashboard.zip
 docs/*.docx
+/logs/serial/

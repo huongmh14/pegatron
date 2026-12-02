@@ -1,5 +1,64 @@
 # Lỗi và khác biệt cấu hình đã xác nhận
 
+## DBG-12 — C1 lúc khởi động không phù hợp khi băng có vật (2026-12-02)
+
+- Xung đột vận hành do người dùng chỉ ra: lấy 30 mẫu lúc boot giả định vùng đo trống; vật dưới ToF có thể làm sai H0 hoặc khiến C1 bị từ chối. Không coi đây là một ca sai H0 đã đo trên máy.
+- Phạm vi: chiều cao, phân lớp và cổng baseline của cả hai trạm. Sửa D-23: H0 cố định 98,00/97,58 mm, bỏ tự C1; `c` chỉ xem; `o` không đổi offset. Thay đổi chưa commit trên HEAD `470fc35`, chưa nạp Pico.
+- Gate 0: ARM GCC C++17 `-Wall -Wextra -Werror -fsyntax-only` qua bốn file test core/servo/FSM/calib; static_assert mới kiểm vật ngay từ mẫu đầu, hai trạm, giữ phần lẻ và giữ H0 sau reset. Build CMake/Ninja `build/fixed-h0` thành công, có ELF/UF2. Chưa chạy test executable native hoặc kiểm phần cứng; DBG-11 chưa được giải quyết.
+
+## ENV-04 — Cache build còn đường dẫn trước khi di chuyển dự án (2026-12-02)
+
+- Sửa theo yêu cầu compile lại: tại thời điểm sửa, `build/CMakeCache.txt` đã không còn; đã configure lại đúng source vào `build/`, giữ nguyên sáu macro cấu hình cục bộ (không ghi bí mật vào repo/log công khai). `.vscode/tasks.json` thêm phụ thuộc Compile Project cho Run Project và Flash để không nạp trực tiếp artifact cũ khi bỏ bước build. Thay đổi chưa commit.
+- Gate 0 mới: CMake/Ninja build target chính exit 0; bốn bộ static_assert qua ARM GCC C++17 với `-Wall -Wextra -Werror`; JSON task parse được và hai dependency đúng. UF2 chuẩn tại `build/BangTaiPhanLoai.uf2`, 233472 byte, SHA256 `3be1ce67b7a9d66eeb99886c3749b3eeb269f796d7af6cf1bee13110ecf330fb`; kiểm magic từng block, có chuỗi `H0 FIXED`, không còn chuỗi tự C1; cache trỏ source hiện tại. Chưa nạp phần cứng hoặc thử kết nối mạng.
+- Gia cố thêm (2026-12-02): `.vscode/c_cpp_properties.json` đồng bộ chuẩn `c11`/`c++17` khớp `CMakeLists.txt` (trước đây để `c17`/`c++14` gây báo lỗi giả IntelliSense trên header C++17); `flash.bat` tự phát hiện cache `build/` thiếu hoặc sai `CMAKE_HOME_DIRECTORY` để chạy lại `cmake -S . -B build -G Ninja -DPICO_BOARD=pico2_w` (giữ lại `pegatron_local_config.h` nếu không truyền env Wi-Fi), thêm fallback dò phiên bản `cmake`/`ninja`, và sửa nhánh fallback UF2 khi `.elf` mới hơn `.uf2` hoặc thiếu `.uf2`.
+
+- `cmake --build build` trỏ tới `D:/workspace/Pegatron/program/BangTaiPhanLoai`, nơi không còn source. Lỗi môi trường, không phải lỗi biên dịch bản sửa H0; không thay cache cũ.
+- Gate 0: cấu hình lại từ source hiện tại vào thư mục riêng `build/fixed-h0` với SDK 2.3.1/Ninja/ARM GCC 15.2; build target `BangTaiPhanLoai` thành công. Đây là artifact kiểm build, không xác nhận cấu hình mạng hay bản đã nạp. Không có commit cho cache/artifact.
+- Đối chiếu sau phản hồi không thấy H0 FIXED: `COM6_2026_12_02.08.38.45.655.txt` dòng 2–6 còn thông báo boot lấy mẫu C1 và `CALIB C1 H0=98.0/88.0mm`, chứng minh phiên này chạy firmware trước D-23. `build/BangTaiPhanLoai.uf2` vẫn có mtime 01/12 13:25, trong khi bản mới nằm ở `build/fixed-h0/BangTaiPhanLoai.uf2`; task nạp vẫn trỏ `build/`. Chưa biết người dùng đã dùng đường nạp nào; chưa xác nhận vùng T2 trống hoặc vị trí gá giữ nguyên nên không kết luận nguyên nhân số 88 mm. Không sửa thêm thuật toán, không nạp phần cứng trong lượt chẩn đoán.
+
+## DBG-11 — Phiên băng chạy mất frame ToF và mất SYNC sau IR không có vé (2026-12-02)
+
+- Bằng chứng: `logs/serial/COM6_2026_12_02.08.06.01.416.txt`, 75.720 byte, 411 dòng/389 trạng thái, khoảng 204,4 s theo tên file/mtime; SHA256 `be6dd71cb5e3c518c4cd66d7830bd1756772f0918625abd82492127c308dc731`. Phiên thuộc lượt người dùng thu băng chạy; diễn giải IR giả phụ thuộc băng thực sự trống.
+- NO FRAMES: T1=6, T2=4; 10 READY tương ứng, bốn cụm cả hai trạm cùng báo mất frame. Source hiện tại phát cảnh báo khi quá 800 ms không ghi nhận frame; log không định vị được lỗi tại cảm biến, bus, driver hay vòng lặp.
+- Dòng 67: T1 `IR_NO_TICKET t=560668`; dòng 127: T2 `IR_NO_TICKET t=589875`. SYNC chuyển (1,1) → (0,1) → (0,0), giữ đến cuối; 270 snapshot cuối mất đồng bộ cả hai. LM active được thấy ở 4 snapshot T1/7 snapshot T2, không phải số xung hay tỷ lệ lỗi frame. Q/SV=(0,0), C1=(1,1), detector IDLE trong cả 389 snapshot; không có sự kiện PUSH/ToF ticket.
+- Nguyên nhân trực tiếp mất SYNC: gate nhận LM active đủ thời gian khi queue rỗng, trả Unmatched và khóa gạt. Mất ToF lúc Q rỗng không tự làm mất SYNC theo D-20; log dòng 39–41 xác nhận trường hợp này. Nguyên nhân gốc tín hiệu IR và ToF gián đoạn chưa xác định; chưa đủ bằng chứng quy cho nhiễu động cơ. Cặp mất frame gần nhau gợi ý kiểm tra yếu tố chung, không chứng minh lỗi nguồn.
+- Phạm vi: P0 máy sẵn sàng không đạt; FSM vẫn RUNNING nhưng hai trạm bị khóa gạt. Độ ổn định khoảng cách khi có số không chứng minh tính liên tục dữ liệu. Trung bình T1/T2=98,00/97,58 mm, SD=1,40/1,40; chưa thay H0 C1=98/96 mm.
+- Xử lý hiện tại: chỉ phân tích, chưa sửa firmware/commit; SHA UF2 thực nạp chưa xác minh. Tiếp theo kiểm tra LM393 so với trạng thái vật thật và chẩn đoán mất frame theo từng giả thuyết trước khi đổi ngưỡng/driver.
+- Gate 0: Python đọc lại file, assert 389 trạng thái, 10 NO FRAMES, 2 IR_NO_TICKET, mọi Q/SV=(0,0) và C1=(1,1); đối chiếu `tofRead` và `Station1TrialGate::tick`. Đây là xác nhận lỗi, không phải kiểm thử bản sửa. Nghiệm thu lại theo cổng P0 sau xử lý.
+
+## OBS-01 — FSM RUNNING không xác nhận băng thực tế chạy (2026-12-02)
+
+- Bằng chứng: hai log `logs/serial/COM6_2026_12_02.07.57.*.txt` có 167 dòng FSM=RUNNING/RL26=1; người dùng xác nhận băng đang dừng. Hai phiên `08.01.55.077`/`08.02.31.106` được người dùng xác nhận băng chạy cũng có cùng trạng thái này.
+- Nguyên nhân phần cứng/vận hành chưa xác định; không kết luận lỗi relay từ log. Lỗi diễn giải là dùng trạng thái lệnh firmware thay cho quan sát chuyển động thực tế. Ảnh hưởng: gán nhầm nhãn motor-off/on, so sánh nhiễu và nghiệm thu P0 sai.
+- Xử lý: ghi nhãn vật lý theo người vận hành, giữ FSM làm trường riêng. Chưa sửa firmware, chưa có commit sửa; SHA UF2 thực nạp chưa xác nhận.
+- Gate 0: đọc/đếm trạng thái hai nhóm log; phải kèm nhãn vật lý và thời gian phiên. Kiểm tra tiếp: quan sát băng, ghi cách dừng/chạy và snapshot `s` đầu/cuối trong mỗi phiên 3 phút; không coi FSM là phản hồi tốc độ.
+
+## PLAN-01 — Checklist V2 lệch firmware đối chứng (2026-12-02)
+
+- Nguyên nhân: kế hoạch giả định lại tuyến phân loại, API Arduino, cấu hình mẫu và logic hết hạn/mask LM; chưa đối chiếu SDK, detector và gate đang dùng. Log trạng thái bị hiểu là đủ để benchmark từng frame.
+- Phạm vi ảnh hưởng: hướng triển khai/đo kiểm V2; nếu làm nguyên trạng có thể đổi tuyến L/S/M, lặp FSM, lệch vé sau timeout/mask và kết luận sai từ log thiếu mẫu. Chưa có bằng chứng lỗi runtime mới do kế hoạch này.
+- Xử lý: cập nhật `IMPLEMENTATION_PLAN_V2_MSW_RG.md` theo D-16/D-19/D-20/D-21; quy trình capture một chủ COM, phân biệt log hiện có với logger frame chưa triển khai. Đồng bộ progress với DBG-10, lưu nhật ký cũ vào archive.
+- Mốc source: HEAD `470fc35`, working tree có thay đổi chưa commit; SHA không đại diện đầy đủ firmware đã nạp. Sửa tài liệu lần này chưa commit, không tạo SHA giả.
+- Gate 0: kiểm tra cú pháp các khối PowerShell, đường dẫn file/test, fence Markdown và diff whitespace; không mở COM/build/nạp/chạy cơ cấu trong lượt rà tài liệu. Kiểm chứng phần cứng theo mục 10 còn chờ thực hiện.
+
+## HW-09 — Trạm 2 đẩy nhầm hai lượt M và tạo vé S dư (2026-12-01)
+
+- Base SHA `470fc35`. Trong lượt M–M–M–S–S–S, trạm 2 đo hai vật M ở 14,2 và 14,8 mm. Cận M 16 mm xếp cả hai vào S. Vật S đầu còn tạo hai vé đẩy trước một cạnh LM393 và cuối chuỗi có một vé quá hạn. Log xác nhận năm lần kích GP11. Người vận hành quan sát cả sáu vật bị gạt.
+- Bản hiện tại dùng hàng đợi kết quả ToF khi chốt. Tại trạm 2, đặt cận M ở 11 mm và xác nhận băng trống bằng bốn mẫu liên tiếp từ H0 − 4 mm trở lên. Số mẫu nhả là giá trị thử vì log không chứa toàn bộ chuỗi mẫu ToF.
+- Gate 0 dùng `station_2_s_and_m_calibration` để kiểm tra các chiều cao đã ghi, hai phía của biên, chốt sớm và một lượt S mô phỏng có ba mẫu băng trống xen giữa. Trên băng thật cần ba lượt cho M qua, ba xung cho S và hàng đợi trạm 2 về 0 trước hạn.
+
+## HW-08 — Lệnh gạt đến muộn có thể chạy trên vật kế tiếp (2026-12-01)
+
+- Base SHA `470fc35`. Firmware chính ghi hàng đợi khi ToF đo xong và bỏ qua lượt đo lỗi. LM393 có thể thấy S trước khi có kết quả, rồi M kế tiếp tiêu thụ lệnh đẩy của S khi kết quả đó tới muộn. Cả hai trạm servo dùng chung luồng này.
+- Dùng lại `Station1TrialGate` trong firmware chính. Giữ vé từ đầu lượt ToF, nhận cả lượt đo lỗi và bỏ kết quả đã quá lượt LM393. Bổ sung mã vé vào log ToF và LM393 để theo dõi thứ tự. Mất đồng bộ khóa gạt tại trạm cho tới khi PAUSE/START sau khi dọn băng.
+- Gate 0 dùng `detector_and_gate_reject_late_completion` trong `tests/test_station1_servo_trial.cpp` để kiểm tra chuỗi S đến sớm → M đi thẳng → S đủ mẫu được gạt. Ca kiểm tra thất bại khi cho kết quả cũ vào lại hàng đợi. Bộ kiểm tra C++ và build UF2 đạt. Hàng đợi dựa trên thứ tự cảm biến nhận vật. Cần đối chiếu log có mã vé khi thử trên băng thực tế.
+
+## HW-07 — Trạm 2 có thể gạt nhầm vật M ở biên S/M (2026-12-01)
+
+- Base SHA `470fc35`. Log M tại trạm 2 có d=83–89 mm, tương ứng h=17–23 mm với H0=106 mm. Khi d_med=89 mm, ngưỡng 18 mm xếp vật vào S và tạo lệnh đẩy. Log `WAIT_CLR` chỉ có mẫu tức thời, nên chưa xác nhận d_med của lượt bị gạt.
+- Đặt biên S/M dùng chung ở 16 mm. Dải S đo được vẫn cho lệnh đẩy tại trạm 2 và dải M đo được cho lệnh đi thẳng. Tại trạm 1, cả S và M đều đi thẳng.
+- Gate 0 dùng `station_2_s_and_m_calibration` trong `tests/test_sorter_core.cpp`. Test fail ở 18 mm và đạt ở 16 mm với hai đầu dải S/M, khi chốt theo ToF và khi chốt sớm theo LM393. Build UF2 đạt. Cần chạy vật M và S trên băng để đối chiếu dòng phân loại với lệnh servo.
+
 ## HW-06 — Ngưỡng trạm 2 bỏ sót vật S (2026-12-01)
 
 - Base SHA `f070e36`. Với H0 trạm 2 là 106 mm, log vật S có d=92–100 mm (h=6–14 mm). Ngưỡng phát hiện 10 mm chỉ bắt đầu đo khi d<96 mm. Giá trị h<10 mm cũng nằm dưới cận S cũ.
@@ -56,6 +115,7 @@
 
 - Base SHA: `020163d`; không thay đổi chính sách Windows, không commit artifact.
 - Nguyên nhân: g++ native trả 1 không có chẩn đoán khi thiếu thư mục UCRT trong PATH; thêm `C:/msys64/ucrt64/bin` cho tiến trình kiểm tra thì chạy đạt. Tái hiện ENV-02: Device Guard chặn `picotool.exe` với mã 4551 sau liên kết ELF.
+- Xác nhận nguyên nhân gốc `g++` (2026-12-02): `C:\Program Files\PostgreSQL\16\bin` đứng trước `C:\msys64\ucrt64\bin` trong `PATH` (Machine PATH đứng trước User PATH) và chứa các DLL trùng tên không tương thích (`libwinpthread-1.dll`, `libiconv-2.dll`, `libzstd.dll`, `zlib1.dll`), khiến `cc1plus.exe` dừng ngay với `0xC0000139 (STATUS_ENTRYPOINT_NOT_FOUND)` không in log. Lưu ý không đặt `C:\msys64\ucrt64\bin` lên trước Python 3.12 vì thư mục UCRT64 cũng có `python.exe` (3.14); chỉ đặt trước PostgreSQL hoặc prepend tạm trong tiến trình chạy test C++. Hiện `picotool.exe` 2.3.1 đã chạy bình thường (`exit 0`).
 - Ảnh hưởng: không thể coi toàn bộ build là thành công hoặc coi UF2 sẵn có là bản mới. Hai target đã compile/link ELF; UF2 mới chưa xác nhận.
 - Gate 0: native và ARM static_assert đạt; `cmake --build build --target BangTaiPhanLoai TestServoTram1 -j 2` dừng đúng tại hậu xử lý picotool. Cần môi trường cho phép chạy tool để đóng gói.
 - Lỗi tài liệu trong đợt sửa: Python nhận here-string PowerShell qua encoding ASCII làm mất dấu trong progress; đã viết lại UTF-8 bằng apply_patch. Gate 0 kiểm tra progress có ký tự Unicode, không có dấu `?` thay thế, kích thước dưới 5 KB; bản lưu dùng copy bytes nên không bị ảnh hưởng.
@@ -165,3 +225,58 @@
 
 - Dấu ngoặc trong lệnh `echo` nằm trong khối điều kiện BAT gây lỗi cú pháp; thời gian chờ hai giây cũng không đảm bảo web sẵn sàng.
 - Đã sửa câu báo, chờ API sẵn sàng và mở lại phiên đang chạy khi nhấp lần nữa. Gate 0: chạy BAT hai lần và kiểm tra API `pico-01` cùng kết nối broker. Chưa xác nhận Pico online.
+
+## DBG-08 — Tên driver lệch chip ToF: `vl53l1x.*` thực chất chạy VL53L4CD (2026-12-01)
+
+- Lệch: file/lớp tên `VL53L1X` nhưng chip lắp là VL53L4CD (ID `0xEBAA`); driver tự viết chép bảng init ST, setDistanceMode là stub, dễ sửa nhầm theo datasheet VL53L1X.
+- Sửa: thay bằng thư viện ST ULD (`lib/vl53l4cd`, D-19), wrapper `vl53l4cd.h/.cpp` giữ API cũ; `ranging_data.sigma_quarter_mm` → `sigma_mm`, `init(true)`/`read(false)` → `init()`/`read()`.
+- Rủi ro: ULD đọc kết quả bằng 6 giao dịch I2C riêng (driver cũ đọc 1 burst 15 byte). Ở 50 kHz mỗi mẫu tốn khoảng 8–10 ms bus mỗi cảm biến; nếu log báo vòng lặp chậm hoặc LM393 trễ, cân nhắc nâng `I2C_BAUDRATE` lên 100 kHz.
+- Gate 0: build `BangTaiPhanLoai TestToF TestServoTram1` sạch; trên máy, log phải in `ToF READY model=0xEBAA` cho cả hai trạm.
+- Kết quả nạp 2026-12-01 (COM6): cả hai trạm `ToF READY model=0xEBAA`. Băng trống, 48 mẫu log/trạm: T1 99,0 mm SD 1,38 mm; T2 98,7 mm SD 1,71 mm (min–max 96–103). Sau boot T1 bị `NO_ACK` ở `MODEL_ID` ~10 s rồi tự lên; T2 một lần `TOF NO FRAMES` rồi tự khởi tạo lại; 30 s sau đó không lỗi. NO_ACK ở giao dịch đầu tiên không phụ thuộc thư viện → nghi dây/nguồn/XSHUT T1.
+
+## DBG-09 — ToF VL53L4CD nhảy số / kẹt status=2 (2026-12-01)
+
+- Quan sát COM6: T1 `raw=0 status=2 sigma=10 bad=1405` nhưng vẫn `sensor_ok` → không bao giờ init lại; cả hai trạm `C1=0` (H0 chưa hiệu chuẩn) nên `tot=0`, lượt chạy 6L/5M/6S không được đo.
+- Nguyên nhân phía code: `VL53L4CD_GetResult` (ULD) đọc 6 giao dịch rời (~7 ms ở 50 kHz) → status và distance có thể thuộc 2 khung khác nhau; ULD không loại khung 0 SPAD (còn chia cho 0).
+- Sửa: `VL53L4CD::read()` đọc burst 15 byte 0x0089..0x0097 (`VL53L4CD_RdMulti` trong `platform.c`), khung 0 SPAD → status 255; `tofRead` thêm `SENSOR_STUCK_MS=2000`: có khung nhưng không mẫu hợp lệ 2 s → `TOF STUCK` → reset XSHUT + init lại. Xóa driver cũ `vl53l0x.cpp/.h` (không target nào dùng).
+- Gate 0: build ELF 3 target OK (picotool bị Device Guard chặn bước UF2, code 4551 — dùng `flash.bat`, nhánh objcopy). Chưa kiểm trên máy.
+- 2026-12-01 12:45: Device Guard chặn cả `picotool load` → `flash.bat` không tự reset được, phải giữ BOOTSEL. Log COM6 sau khi board khởi động lại: 2 trạm READY, không `LOI/STUCK/NO FRAMES`, nhưng `C1 REFUSED n=30 IR=1` cả 2 trạm (LM393 báo có vật, `LM=0(V)`) → H0 giữ giá trị danh nghĩa 107/106 trong khi băng trống đọc ~94–100 mm; chưa xác nhận bản đang chạy có phải bản 12:45.
+- Đã nạp được bản 12:45 (không cần picotool): mở COM6 ở 1200 baud (lệnh `Open` báo lỗi "device does not exist" nhưng Pico vẫn vào BOOTSEL), chờ ổ `RP2350` rồi copy `build/BangTaiPhanLoai.uf2`. Nguyên nhân chặn: Smart App Control (CodeIntegrity 3077) chặn `picotool.exe` không ký số. Sau nạp: không lỗi ToF, băng trống ~98 mm; `c` vẫn `C1 REFUSED IR=1` cả 2 trạm.
+- 2026-12-01 (lần nạp sau): T1 có đợt `model=0xEAAA`/`BOOT_TIMEOUT`, T2 có `STUCK raw=65535` và `NO FRAMES` → dữ liệu I2C hỏng, sau đó tự hồi phục. Gửi `c` khi `LM1/LM2=(-)` vẫn ra `NO FRAMES` cả 2 trạm + `C1 REFUSED n=0 IR=1`. Giả thuyết (chưa kiểm chứng): `runCalibC1` dừng băng tải → nhiễu đóng/ngắt relay/động cơ làm mất khung ToF và nháy LM393 (`ir_seen` không chống dội). Phép thử: ngắt nguồn động cơ/relay rồi gửi `c`.
+- Đã ngắt nguồn động cơ, gửi `c`: ToF lấy đủ 30/30 mẫu, không `NO FRAMES` → xác nhận mất khung ToF trước đó do nhiễu động cơ/relay. C1 vẫn `REFUSED IR=1` vì LM393 cả 2 trạm đọc DO=0 (`LM=0(V)`) khi băng trống; nghi module LM393 mất nguồn hoặc quá nhạy.
+- 13:01–13:05 (động cơ bật lại): T1 không khởi tạo được, lặp `stage=MODEL_ID model=0xEAAA` (đúng là 0xEBAA → bit thấp nhất byte đầu đọc thành 0, lỗi lặp y hệt, không ngẫu nhiên) → 6 vật L không được đẩy (`T1 push=0`), T2 `miss=1`. Tắt động cơ thì T1 bình thường. Nghi: tín hiệu I2C0 (dây T1) yếu/sườn lên chậm hoặc lệch GND khi động cơ kéo dòng. Script capture cũ lỗi chỉ số `0..-1` làm mất log 13:01–13:03 (đã sửa).
+
+## DBG-10 — Wrapper ULD đọc ID trước khi chip boot xong → kẹt `0xEAAA` (2026-12-01, sửa chẩn đoán DBG-09)
+
+- **Đính chính:** lỗi `model=0xEAAA` / `NO FRAMES` lặp ở DBG-09 **không phải do nhiễu động cơ**. Đọc `FIRMWARE__SYSTEM_STATUS (0x00E5)` cho thấy T1 đứng ở `0x02` (chưa boot); khi chưa boot, `0x010F` đọc ra `0xEAAA`/`0xEB00`.
+- Nguyên nhân: `VL53L4CD::init()` gọi `VL53L4CD_GetSensorId` (ULD không chờ boot) ngay sau XSHUT và chỉ nhận đúng `0xEBAA`. Driver cũ (`470fc35:vl53l1x.cpp`) nhận byte cao `0xEA`/`0xEB` rồi **reset mềm 0x0000 (0→1)** và chờ `0x00E5==3` → tự thoát trạng thái kẹt, nên chạy được.
+- Sửa: `init()` chờ `0x00E5==3` tối đa ~110 ms, nếu sau 10 ms chưa xong thì reset mềm như driver cũ, rồi mới đọc ID (vẫn bắt buộc `0xEBAA`).
+- Gate 0 (13:12): nạp lại, 40 s: 2 trạm `ToF READY 0xEBAA`, tự `CALIB C1 H0=98.0 ready=1` cả 2, `LOI/STUCK/NO FRAMES = 0`, T1 95–102 mm, T2 94–102 mm.
+- Bài học: khi thay driver, so từng bước init với driver cũ đang chạy được (reset mềm, chờ boot, điều kiện ID) trước khi đổ cho phần cứng.
+- 13:20: "lại không nạp được" do tiến trình capture COM6 nền của agent (PowerShell, bắt đầu 13:13) bị bỏ lại khi phiên Claude khởi động lại, vẫn giữ COM6 và tự mở lại cổng sau mỗi lần Pico reset → các công cụ khác báo `Access denied`. Đã kill. Quy tắc: tắt capture nền trước khi kết thúc lượt/nhờ người dùng nạp; nạp trong VS Code vẫn bị Smart App Control chặn picotool → dùng BOOTSEL + copy UF2.
+- 13:20–13:25: 3 lượt 6L/5M/6S (log Serial Monitor người dùng) đều `SYNC=(0,0)`, không có `DO XONG`: `NO FRAMES` lúc băng trống → `SensorLost` → `lose_sync` (D-18). Sửa theo D-20, test cũ `three_m_then_three_s` cập nhật kỳ vọng. T2 trong lượt M có ~10 s `STUCK status=2 raw=0` liên tục (cảm biến không nhận phản xạ) — kiểm tra dây/góc T2. Nạp 13:25: `SYNC=(1,1)`, C1 2 trạm ready.
+
+### 2026-12-02 — `TestToFKalman`: T2 `INIT_FAIL stage=BOOT` do pin map cũ của `test.cpp`
+- Triệu chứng: firmware đánh giá Kalman (chép khung `test.cpp`) chỉ có T1; T2 `BOOT_TIMEOUT rc=-2 model=0x0000`.
+- Nguyên nhân: `test.cpp` vẫn để T2 ở GP2/GP3 và không điều khiển XSHUT. `main.cpp` dùng T2 = GP6/GP7, XSHUT T1 = GP2, T2 = GP8.
+- Sửa: `tof_kalman_eval.cpp` dùng pin map của `main.cpp` + reset XSHUT trước init. `test.cpp` (`TestToF`) **vẫn sai**, chưa sửa.
+- Gate 0: lệnh `p` in `# T1/T2 READY model=0xEBAA`; khi đổi chân GP, `rg -n "SDA_PIN|SCL_PIN|XSHUT" *.cpp` phải khớp `main.cpp`.
+
+### 2026-12-02 — H0 T2 sai 2,5 mm che bởi ngưỡng; T1 `STUCK status=2`
+- D-23 đặt H0 T2=97,58, nhưng băng chạy đo được 100,1 mm (2 phiên). Ngưỡng T2 (11/28) được chỉnh để bù cho H0 sai → vật L sát ngưỡng → `Ambiguous` 4/5. Sửa H0 mà giữ ngưỡng cũ thì lỗi chuyển sang S (đã replay). Sửa: D-25 chốt H0 + ngưỡng cùng nhau.
+- Gate 0: `fixed_baselines_measure_objects_from_startup`, `station_2_s_and_m_calibration` khóa H0/ngưỡng; `tools/kalman_replay.py` có bản sao `FIXED_H0_MM`/ngưỡng phải sửa cùng `sorter_core.h`.
+- Sau khi nạp D-25: T1 lặp `TOF STUCK status=2 raw=0 sigma=10` → reset → READY (không nhận phản xạ); T2 bình thường; vài phút trước T1 vẫn đo được. Chưa xác định nguyên nhân (vị trí/che/dây T1), cùng triệu chứng T2 ghi ở mục DBG-10.
+- Log người dùng 09.39–09.45 đều `SYNC=(0,0)` từ đầu file → firmware không đo vật; phải gõ `a`/`b` khi băng trống.
+
+### 2026-12-02 — Kiểm chứng D-25: 2 ToF cùng mất frame; servo T1 gạt hụt vật S
+- 2 trạm mất frame khoảng 1 s **cùng thời điểm** (221,3 s; 274,5 s), dù khác bus I2C và khác core → nguyên nhân chung (nguồn/mass/EMI), không phải lỗi riêng sensor T1. Lần 274,5 s làm sót vật S thứ 5 ở cả 2 trạm; sau đó T1 `STUCK status=2` 11 lần (910 frame lỗi).
+- T1 `IR PUSH` 4 vật S (262,7/265,4/268,0/270,6 s) nhưng 3 vật xuất hiện ở T2 khoảng 4 s sau (T2 h 7,3/13,3/9,3) → servo T1 gạt hụt vật S (cơ khí/thời điểm), detector đúng.
+- Gate 0: log frame `r` + `python tools/kalman_replay.py <log>`: in gaps > 150 ms từng trạm; ánh xạ vật T1→T2 theo độ trễ khoảng 3,9–4,0 s.
+
+### 2026-12-02 — D-27 tự SYNC không kích hoạt; Smart App Control chặn picotool
+- Triệu chứng: băng trống, T1 đọc 96–100 mm, LM tắt, `SYNC=(0,0)` khoảng 19 s mà không có `AUTO SYNC OK`.
+- Nguyên nhân: `stationPathClear` dùng raw `distance_mm` + `has_valid_target`; ngưỡng H0−clear (95,9/96,1 mm) nằm trong dải nhiễu raw → log băng trống 45 s cắt chuỗi "trống" 37 (T1) / 29 (T2) lần, Kalman 0 lần. Sửa: dùng `kf_mm`, có mẫu hợp lệ ≤ 100 ms. **Chưa nạp được.**
+- Chặn môi trường: từ 10:2x, Smart App Control chặn `picotool.exe` → không nạp được bằng `picotool load -f`, và cả bước tạo UF2 sau link (`ninja` FAILED code 4551). UF2 trong `build/` vẫn là bản 10:21 (D-27 dùng raw).
+- Sự cố do agent: gửi `p` (dự định cho TestToFKalman) vào firmware chính → băng PAUSE; đã gửi `p` lại → RUNNING. Quy tắc: kiểm tra firmware đang chạy trước khi gửi phím.
+- Cách vượt (10:4x): `tools/elf2uf2.py` tạo UF2 từ ELF, giống từng byte UF2 của picotool (`--check` khớp 4/4: TestToFKalman, TestToF, TestRelay, TestTwoServos). `ninja -k 0` vẫn link được ELF dù bước picotool lỗi. Nạp: BOOTSEL (hoặc mở COM ở 1200 baud) → chép UF2 vào ổ `RP2350`.
+- D-28 thay luôn bản sửa D-27 `stationPathClear`/`kf_mm` ở trên: không còn khóa nên không cần tự SYNC.

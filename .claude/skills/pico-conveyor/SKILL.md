@@ -10,7 +10,7 @@ description: Làm việc với firmware băng tải phân loại Pico 2 W (C++/M
 ## Sự thật cần nhớ
 - Chân tính theo **GP**, không phải số chân vật lý. C++: ToF1 SDA/SCL GP0/GP1, ToF2 GP6/GP7, solenoid GP10/GP11.
 - `test.cpp` và `main_micropython.py` dùng ToF2 GP2/GP3 (khác `main.cpp`). Đổi bản firmware phải đối chiếu dây trước.
-- C++ dùng VL53L1X, MicroPython dùng VL53L0X. Không trộn driver.
+- C++ dùng VL53L4CD qua thư viện ST ULD (`lib/vl53l4cd`, wrapper `vl53l4cd.h`); MicroPython dùng VL53L0X. Không trộn driver.
 - Bản C++ không đọc lệnh từ serial; gõ `status` hay `i2c.scan()` không có tác dụng.
 - Không chạy `main_micropython.py` bằng Python Windows (thiếu module `machine`).
 

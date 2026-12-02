@@ -39,7 +39,15 @@ set(PEGATRON_IOT_DIR "${CMAKE_CURRENT_LIST_DIR}/dashboard" CACHE PATH "Dashboard
 set(PEGATRON_FIRMWARE_DIR "${PEGATRON_IOT_DIR}/firmware")
 include("${PEGATRON_FIRMWARE_DIR}/configure.cmake")
 
-add_executable(BangTaiPhanLoai main.cpp vl53l1x.cpp
+# Thu vien chinh hang ST VL53L4CD ULD (lib/vl53l4cd) + lop porting I2C Pico
+add_library(vl53l4cd_uld STATIC
+    lib/vl53l4cd/vl53l4cd_api.c
+    lib/vl53l4cd/vl53l4cd_calibration.c
+    lib/vl53l4cd/platform.c)
+target_include_directories(vl53l4cd_uld PUBLIC ${CMAKE_CURRENT_LIST_DIR}/lib/vl53l4cd)
+target_link_libraries(vl53l4cd_uld PUBLIC pico_stdlib hardware_i2c)
+
+add_executable(BangTaiPhanLoai main.cpp vl53l4cd.cpp
     "${PEGATRON_FIRMWARE_DIR}/pegatron_monitor.c")
 
 pico_set_program_name(BangTaiPhanLoai "BangTaiPhanLoai")
@@ -62,6 +70,7 @@ target_include_directories(BangTaiPhanLoai PRIVATE
 
 # Add any user requested libraries
 target_link_libraries(BangTaiPhanLoai 
+        vl53l4cd_uld
         hardware_i2c
         hardware_pwm
         hardware_clocks
@@ -76,14 +85,20 @@ target_link_libraries(BangTaiPhanLoai
 
 pico_add_extra_outputs(BangTaiPhanLoai)
 
-add_executable(TestToF test.cpp vl53l1x.cpp)
-target_link_libraries(TestToF PRIVATE pico_stdlib hardware_i2c)
+add_executable(TestToF test.cpp vl53l4cd.cpp)
+target_link_libraries(TestToF PRIVATE vl53l4cd_uld pico_stdlib hardware_i2c)
 pico_enable_stdio_uart(TestToF 0)
 pico_enable_stdio_usb(TestToF 1)
 pico_add_extra_outputs(TestToF)
 
-add_executable(TestServoTram1 station1_servo_trial.cpp vl53l1x.cpp)
-target_link_libraries(TestServoTram1 PRIVATE pico_stdlib hardware_i2c hardware_pwm hardware_clocks)
+add_executable(TestToFKalman tof_kalman_eval.cpp vl53l4cd.cpp)
+target_link_libraries(TestToFKalman PRIVATE vl53l4cd_uld pico_stdlib hardware_i2c)
+pico_enable_stdio_uart(TestToFKalman 0)
+pico_enable_stdio_usb(TestToFKalman 1)
+pico_add_extra_outputs(TestToFKalman)
+
+add_executable(TestServoTram1 station1_servo_trial.cpp vl53l4cd.cpp)
+target_link_libraries(TestServoTram1 PRIVATE vl53l4cd_uld pico_stdlib hardware_i2c hardware_pwm hardware_clocks)
 pico_enable_stdio_uart(TestServoTram1 0)
 pico_enable_stdio_usb(TestServoTram1 1)
 pico_add_extra_outputs(TestServoTram1)

@@ -1,7 +1,7 @@
 #include <stdio.h>
 
 #include "pico/stdlib.h"
-#include "vl53l1x.h"
+#include "vl53l4cd.h"
 
 // ======================= CAU HINH CHAN =======================
 #define TOF1_I2C        i2c0
@@ -23,7 +23,7 @@ struct TofSensor {
     i2c_inst_t *bus;
     uint sda_pin;
     uint scl_pin;
-    VL53L1X driver;
+    VL53L4CD driver;
     bool sda_idle = false;
     bool scl_idle = false;
     bool initialized = false;
@@ -45,9 +45,8 @@ static void startSensor(TofSensor &sensor) {
     sensor.sda_idle = gpio_get(sensor.sda_pin);
     sensor.scl_idle = gpio_get(sensor.scl_pin);
 
-    sensor.initialized = sensor.driver.init();
+    sensor.initialized = sensor.driver.init() && sensor.driver.startContinuous();
     if (sensor.initialized) {
-        sensor.driver.startContinuous();
         sensor.last_sample_ms = to_ms_since_boot(get_absolute_time());
     }
 }
@@ -55,7 +54,7 @@ static void startSensor(TofSensor &sensor) {
 static void pollSensor(TofSensor &sensor) {
     if (!sensor.initialized || !sensor.driver.dataReady()) return;
 
-    sensor.distance_mm = sensor.driver.read(false);
+    sensor.distance_mm = sensor.driver.read();
     sensor.has_sample = true;
     sensor.last_sample_ms = to_ms_since_boot(get_absolute_time());
 }

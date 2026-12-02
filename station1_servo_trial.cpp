@@ -6,7 +6,7 @@
 #include "pico/stdlib.h"
 #include "sorter_core.h"
 #include "station1_servo_trial_logic.h"
-#include "vl53l1x.h"
+#include "vl53l4cd.h"
 
 // Bench/calibration firmware for station 1 (ToF + LM393 + SG90). UF2: TestServoTram1.uf2.
 // Boots DISARMED with the servo at HOME. Default mode pushes ANY size (so the pusher can be
@@ -44,23 +44,18 @@ static void initServo() {
     pwm_set_enabled(slice, true);
 }
 
-static bool startTof(VL53L1X &tof) {
+static bool startTof(VL53L4CD &tof) {
     i2c_init(i2c0, 100000);
     gpio_set_function(SDA_PIN, GPIO_FUNC_I2C);
     gpio_set_function(SCL_PIN, GPIO_FUNC_I2C);
     gpio_pull_up(SDA_PIN);
     gpio_pull_up(SCL_PIN);
-    if (!tof.init(true)) {
+    if (!tof.init()) {
         const auto &diag = tof.initDiagnostic();
         printf("TOF_INIT_FAIL stage=%s model=0x%04X\n", diag.stage, diag.model_id);
         return false;
     }
-    tof.setDistanceMode(VL53L1X::Medium);
-    if (!tof.setMeasurementTimingBudget(15000)) {
-        printf("TOF_TIMING_FAIL\n");
-        return false;
-    }
-    tof.startContinuous(15);
+    if (!tof.startContinuous()) return false;
     printf("TOF_READY\n");
     return true;
 }
@@ -95,7 +90,7 @@ int main() {
     config.min_valid_samples = 10;
     config.clear_samples = 2;
     static sorter_core::ItemDetector detector(config);
-    VL53L1X tof(i2c0);
+    VL53L4CD tof(i2c0);
     bool tof_ok = startTof(tof);
     bool enabled = true;  // boots ARMED (servo is at HOME); 'a' disarms for manual 'm' tests
     unsigned h0_count = 0;  // first 20 valid readings of the EMPTY belt set H0 automatically
@@ -175,9 +170,9 @@ int main() {
         }
 
         if (tof_ok && tof.dataReady()) {
-            distance = tof.read(false);
+            distance = tof.read();
             status = tof.ranging_data.range_status;
-            valid = status == 0 && distance > 0 && distance < 4000;
+            valid = status == 0 && distance > 0 && distance <= VL53L4CD::MAX_DISTANCE_MM;
             last_sample = now;
             sorter_core::DetectionResult result;
             if (h0_count < 20) {
@@ -225,20 +220,18 @@ int main() {
         // ANY_SIZE = Arduino reference behaviour: every LM393 item is pushed, ToF is only logged.
         if (enabled && any_size && position_active && gate.q_count == 0 && !gate.need_release)
             gate.enqueue(true, now);
-        const TrialEvent event = gate.tick(now, gate_enabled, tof_ok || !enabled || any_size, position_active);
+        const TrialEvent event = gate.tick(now, gate_enabled, position_active);
         switch (event) {
         case TrialEvent::Passed: printf("LM393: phoi M/S -> cho qua | hang doi=%u\n", static_cast<unsigned>(gate.q_count)); break;
-        case TrialEvent::Unmatched: printf("UNMATCHED: mat dong bo -> khoa day; don bang tai, tat/bat AUTO\n"); break;
+        case TrialEvent::Unmatched: printf("UNMATCHED: LM393 thay vat khong co ve -> cho qua\n"); break;
         case TrialEvent::Push:
             printf("CO VAT -> SERVO_PUSH %u us (giu %lu ms)\n", push_us, static_cast<unsigned long>(gate.push_ms));
             break;
         case TrialEvent::Returned: printf("THU VE -> SERVO_HOME %u us, cho vat roi cam bien\n", home_us); break;
         case TrialEvent::Ready: printf("SAN SANG cho vat tiep theo\n"); break;
-        case TrialEvent::TimedOut: printf("POSITION_TIMEOUT: mat dong bo -> khoa day; don bang tai, tat/bat AUTO\n"); break;
+        case TrialEvent::TimedOut: printf("POSITION_TIMEOUT: ve qua han -> bo ve\n"); break;
         case TrialEvent::NotReady: printf("NOT_READY: bo ve dang do, khong day muon\n"); break;
         case TrialEvent::Busy: printf("BUSY: bo ve phoi nay, khong day muon\n"); break;
-        case TrialEvent::SyncLost: printf("SYNC_LOST: khoa day; don bang tai, tat/bat AUTO\n"); break;
-        case TrialEvent::SensorLost: printf("SENSOR_LOST: servo home, khoa day; don bang tai, tat/bat AUTO\n"); break;
         default: break;
         }
         const uint16_t wanted_pulse = gate.stage == TrialStage::Extended ? push_us : home_us;

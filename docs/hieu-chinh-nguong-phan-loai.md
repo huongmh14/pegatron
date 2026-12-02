@@ -4,7 +4,7 @@ Các giá trị dưới đây áp dụng cho bản firmware Pico 2 W hiệu ch�
 
 ## H0 và chiều cao vật
 
-`H0` là khoảng cách từ ToF đến mặt băng trống, đo riêng cho từng trạm. `d` là khoảng cách từ ToF đến bề mặt vật. Firmware bỏ 20% mẫu ở mỗi đầu phiên đo theo thứ tự thu mẫu, loại mẫu lỗi rồi lấy trung vị `d_med`. Với hệ số mặc định `k = 1` và `c = 0`, chiều cao dùng để phân loại là `h = H0 - d_med`. [Thuật toán đo và phân loại](../sorter_core.h)
+`H0` là khoảng cách từ ToF đến mặt băng trống, đo riêng cho từng trạm. `d` là khoảng cách từ ToF đến bề mặt vật. Firmware bỏ 20% mẫu ở mỗi đầu phiên đo theo thứ tự thu mẫu, loại mẫu lỗi rồi lấy trung vị `d_med`. Với hệ số mặc định `k = 1` và `c = 0`, bộ lọc Kalman dùng trung vị làm giá trị ban đầu. Chiều cao dùng để phân loại là `h = H0 - d_lọc`. Đọc trực tiếp `h` trên dòng `DO XONG` hoặc `CHOT SOM TAI LM393`. [Thuật toán đo và phân loại](../sorter_core.h)
 
 | Trạm | Dải khoảng cách trong log tham chiếu | H0 trung bình | Độ lệch chuẩn mẫu | H0 trong bản build |
 | --- | --- | --- | --- | --- |
@@ -15,39 +15,37 @@ Mỗi trạm có 15 số đo trong log tham chiếu. Độ lệch chuẩn biểu
 
 `DEFAULT_H0_MM = 105` là giá trị dự phòng khi chưa có mốc riêng cho trạm. Firmware tự đo H0 lúc khởi động nếu thiếu một trong hai mốc cấu hình.
 
-## Ngưỡng phát hiện và nhả vật
+## Kết quả chạy ba M rồi ba S tại trạm 2
 
-ToF bắt đầu đo khi có một mẫu hợp lệ thỏa `d < H0 - DETECT_DELTA`. Hai mẫu hợp lệ liên tiếp thỏa `d ≥ H0 - CLEAR_DELTA_MM` xác nhận vật đã rời vùng đo. Điều kiện này cũng mở khóa nếu trạm đang ở `WAIT_CLR`.
-
-| Thông số | Trạm 1 | Trạm 2 |
-| --- | --- | --- |
-| Delta phát hiện | `DETECT_DELTA_MM = 10,0 mm` | `DETECT_DELTA_TRAM2_MM = 5,5 mm` |
-| Bắt đầu đo với H0 hiện tại | `d < 97 mm` | `d < 100,5 mm`, tức `d ≤ 100 mm` với mẫu nguyên |
-| Delta nhả | `CLEAR_DELTA_MM = 5,0 mm` | `CLEAR_DELTA_MM = 5,0 mm` |
-| Ngưỡng xác nhận đã rời vùng đo | `d ≥ 102 mm` | `d ≥ 101 mm` |
-| Số mẫu hợp lệ tối thiểu mỗi phiên | `MIN_VALID_SAMPLES = 5` | `MIN_VALID_SAMPLES = 5` |
-
-Ngưỡng phát hiện dùng số đo tức thời để mở phiên. Ngưỡng phân loại dùng trung vị để quyết định kích cỡ sau khi đủ mẫu. `INVALID [st=1]` báo phiên có quá ít mẫu hợp lệ hoặc quá ít mẫu giữ lại sau khi lọc.
-
-## Ngưỡng phân loại và lệnh gạt
-
-| Loại | Dải chiều cao `h` | Trạm 1 | Trạm 2 |
+| Thứ tự vật | Chiều cao h khi chốt (mm) | Quyết định trong log cũ | Quyết định theo ngưỡng mới |
 | --- | --- | --- | --- |
-| S | `10 ≤ h < 18 mm` ở trạm 1. `6 ≤ h < 18 mm` ở trạm 2 | Đi qua | Đẩy |
-| M | `18 ≤ h < 25 mm` | Đi qua | Đi qua |
-| L | `25 ≤ h ≤ 90 mm` | Đẩy | Báo bỏ lỡ |
+| M1 | 20,3 | Đi qua | Đi qua |
+| M2 | 14,2 | Đẩy | Đi qua |
+| M3 | 14,8 | Đẩy | Đi qua |
+| S1 | 6,2 và 6,8 | Hai lệnh đẩy cho một vật | Cả hai chiều cao thuộc S. Cần xác nhận chỉ tạo một lệnh |
+| S2 | 8,0 | Đẩy | Đẩy |
+| S3 | 7,4 | Đẩy | Đẩy |
 
-`S_HEIGHT_MIN_MM = 10` và `S_HEIGHT_MIN_TRAM2_MM = 6` đặt cận dưới của S. `M_HEIGHT_MIN_MM = 18` là biên S/M. `M_HEIGHT_MAX_MM` dùng chung giá trị với `L_HEIGHT_MIN_MM = 25`, và thuật toán ưu tiên L tại đúng 25 mm. `L_HEIGHT_MAX_MM = 90` là cận trên của L. Các mẫu nằm ngoài các dải trên bị đánh dấu không hợp lệ.
+Mốc thử **11 mm** cách lượt S cao nhất 3,0 mm và lượt M thấp nhất 3,2 mm. Các log trước có mẫu tức thời S ở 92–100 mm và M ở 83–89 mm. Khi chọn biên phân loại, dùng chiều cao đã lọc tại thời điểm chốt từng vật. Tại trạm 1, mẫu L trước đó cho khoảng cách 72–81 mm, tương ứng chiều cao tức thời 26–35 mm với H0 bằng 107 mm.
 
-- **Trạm 1, mẫu L.** Log có 19 số đo `d = 72–81 mm`, tương ứng `h = 26–35 mm`. Ngưỡng L giảm từ 28 xuống 25 mm để nhận cả số đo ở đầu thấp của dải. Cần thử vật M thực tế để xác nhận chiều cao đo vẫn dưới 25 mm.
-- **Trạm 2, mẫu S.** Log có 14 số đo `d = 92–100 mm`, tương ứng `h = 6–14 mm`. Ngưỡng phát hiện cũ chỉ mở phiên ở `d < 96 mm` và cận S cũ là 10 mm. Hai ngưỡng mới bao phủ cả mẫu `d = 100 mm`. Khoảng cách giữa số đo S lớn nhất và mốc nhả chỉ **1 mm**, nên cần kiểm tra lại khi băng chạy ở tốc độ vận hành.
+Người vận hành thấy cả sáu vật bị đẩy. Trong đoạn log này, LM393 trạm 2 ghi một lượt cho qua rồi năm lần kích GP11 (#23–#27). Với vật S đầu tiên, ToF chốt hai lượt S hợp lệ và một lượt thiếu mẫu trước khi LM393 thấy vật. Cuối chuỗi còn một vé quá hạn sau 4 giây. Log chưa giải thích được chuyển động thực tế của M1.
 
-Firmware bật `use_ranges` và dùng bảng dải chiều cao trên. `THRESHOLD_SM_MM = 7` và `THRESHOLD_ML_MM = 20` thuộc chế độ phân loại hai ngưỡng. `SOLENOID_MAX_ON_MS = 600`, `SOLENOID_MIN_OFF_MS = 120` và `SOLENOID_RATED_DUTY = 0,25` là giới hạn cho nhánh solenoid. Hai trạm trong cấu hình hiện tại dùng servo kích theo LM393. [Cấu hình trạm](../main.cpp#L1394)
+## Thông số firmware
+
+| Thông số | Trạm 1 | Trạm 2 | Ý nghĩa |
+| --- | --- | --- | --- |
+| H0 trong bản build | 107 mm | 106 mm | Khoảng cách đến mặt băng trống |
+| Delta phát hiện | 8 mm | 8 mm | Mở lượt đo khi khoảng cách tức thời nhỏ hơn 99 mm ở trạm 1 hoặc 98 mm ở trạm 2 |
+| Delta nhả và số mẫu liên tiếp | 6 mm, 2 mẫu | 4 mm, 4 mẫu | Kết thúc lượt đo hoặc mở lại sau khi chốt sớm. Trạm 1 cần d ≥ 101 mm, trạm 2 cần d ≥ 102 mm |
+| `MIN_VALID_SAMPLES` | 5 | 5 | Ít nhất 5 mẫu hợp lệ cho mỗi lượt. Với lượt 5 mẫu, sau khi bỏ hai đầu cần ít nhất 3 mẫu hợp lệ ở giữa |
+| Dải S | 5 ≤ h < 16 mm | **5 ≤ h < 11 mm** | Trạm 1 cho qua, trạm 2 đẩy |
+| Dải M | 16 ≤ h < 26 mm | **11 ≤ h < 26 mm** | Đi thẳng |
+| Dải L | 26 ≤ h ≤ 100 mm | 26 ≤ h ≤ 100 mm | Trạm 1 đẩy, trạm 2 báo bỏ lỡ |
+
+Firmware dùng `use_ranges`. Cận M trên cấu hình là 28 mm, nhưng L được xét trước từ 26 mm. Ngoài các dải trên, firmware báo lỗi đo. `THRESHOLD_SM_MM = 7` và `THRESHOLD_ML_MM = 20` chỉ áp dụng khi tắt chế độ dải. Hai trạm dùng servo kích theo LM393. Các giá trị solenoid 600 ms bật tối đa, 120 ms nghỉ tối thiểu và hệ số 0,25 trong cửa sổ 60 s thuộc nhánh điều khiển solenoid. [Cấu hình mặc định](../main.cpp) · [Biên S/M và điều kiện nhả trạm 2](../sorter_core.h)
 
 ## Kiểm tra trên băng tải
 
-1. Để cả hai vùng ToF trống. Gửi `s` qua Serial để xem H0 hiện hành. Bản build này dùng `H0=(107.0, 106.0)`. Khi đổi vị trí ToF hoặc mặt băng, gửi `c` lúc cả hai trạm trống để đo lại H0. Lệnh `c` cập nhật H0 trong RAM. Để giữ mốc qua lần khởi động, cấu hình `PEGATRON_REFERENCE_1_MM` và `PEGATRON_REFERENCE_2_MM` khi build. [Cấu hình lúc build](../dashboard/firmware/configure.cmake)
-2. Chạy từng vật S, M và L qua cảm biến ở tốc độ vận hành. Với vật S ở trạm 2 và vật L ở trạm 1, kiểm tra log có `SIZE S -> DAY (PUSH)` hoặc `SIZE L -> DAY (PUSH)`, tín hiệu `DO=0 -> CO VAT` tại LM393 và log servo đẩy. Lệnh phân loại có thể được chốt tại LM393 nếu phiên đã đủ mẫu.
-3. Sau mỗi lượt, xác nhận ToF trở về vùng nhả và trạng thái về `IDLE`. Nếu trạm 2 vẫn `WAIT_CLR` khi băng trống, kiểm tra H0 đang dùng và xem ToF có đạt hai mẫu liên tiếp từ `H0 - 5 mm` trở lên hay không. Với H0 bằng 106 mm, ngưỡng này là 101 mm.
-
-Kiểm tra phần mềm đã xác nhận mẫu S ở `d = 100 mm` được xếp lệnh đẩy, mẫu M mô phỏng đi thẳng và dải băng trống tham chiếu của trạm 2 không mở phiên đo. Cần xác nhận lại kết quả khi chạy vật thật. [Ghi chú kiểm chứng](conflicts-and-bugs.md)
+1. Sau khi nạp, gửi `s` qua Serial. Với bản build này, dòng trạng thái phải có `H0=(107.0, 106.0)` và `M=[11.0,28.0]`. M trên dòng này là khoảng cấu hình của trạm 2. Nếu dùng dashboard hoặc lệnh `k` để gửi lại cấu hình, đặt M min bằng 11 mm. Lệnh này ghi các dải đã nhập cho cả hai trạm. Nếu thay vị trí cảm biến, gửi `c` khi hai trạm trống để đo lại H0 trong RAM.
+2. Chạy lại M–M–M–S–S–S ở tốc độ vận hành. Trạm 2 phải có đúng ba lượt LM393 báo `KHONG DAY (CHO QUA)`, tiếp theo là ba lần `KICH SERVO GP11`. Đối chiếu vị trí tay gạt ở từng lượt. Sau vật cuối, hàng đợi trạm 2 phải về 0 ngay khi LM393 lấy vé, trước khi có vé quá hạn.
+3. Chạy xen kẽ S–M–S với khoảng cách vật nhỏ nhất khi vận hành. Mỗi vật phải có đúng một kết quả hợp lệ và một lượt LM393 tương ứng. Điều kiện nhả mới cần bốn mẫu băng trống liên tiếp giữa hai vật. Nếu vẫn dư vé hoặc gộp vật, ghi khoảng cách và thời điểm từng mẫu ToF quanh mép vật cùng các cạnh LM393 để hiệu chỉnh độ nhả.
