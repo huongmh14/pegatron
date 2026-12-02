@@ -24,6 +24,8 @@ Nguồn: README.md, `main.cpp` (commit `e181c00`), `CMakeLists.txt`, `docs/confl
 | D-17 | Thu trọn phiên ToF; bỏ floor(N/5) mẫu mỗi đầu theo thứ tự thu rồi lấy trung vị mẫu hợp lệ ở giữa. Mẫu lỗi giữ vị trí thời gian; thiếu mẫu/timeout/tràn bộ đệm không đẩy. Giữ vé FIFO từ đầu phiên, chốt đúng vé; LM393 đến sớm hoặc servo bận vẫn tiêu thụ vé, không đẩy muộn. | `sorter_core.h`, `station1_servo_trial_logic.h`, kiểm tra C++17 2026-11-27 |
 | D-18 | Mất ToF, FIFO đầy/quá hạn hoặc LM393 không có vé sẽ khóa đẩy trạm đến khi dừng, dọn băng tải và khởi động lại. Thay đổi khoảng chiều cao chỉ nhận khi IDLE. Ngưỡng, số mẫu và thời gian hiện tại cần hiệu chỉnh trên máy. | Tích hợp `main.cpp` 2026-11-27; `docs/thuat-toan-phan-loai.md` |
 
+| D-19 | Log Serial dùng nhãn `[QUYET DINH]` cho cả đo xong và chốt sớm tại LM393, ghi chiều cao, size và hành động. Log FIFO ghi size cùng lệnh đang chờ LM393; log kích servo xác nhận thực hiện lệnh đã chốt. Size không hợp lệ hiển thị `INVALID`. | Yêu cầu thêm log quyết định size, 2026-12-02; `main.cpp` |
+
 ## Chưa xác nhận
 - Chạy trên Pico thật với dashboard: mới có build firmware (Pico SDK 2.3.1) và 10 test backend đạt.
 - Độ chính xác và loại chip cảm biến thực tế (xem `docs/debug-cam-bien.md`).

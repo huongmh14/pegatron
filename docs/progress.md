@@ -1,4 +1,10 @@
-# Tiến độ BangTaiPhanLoai — 2026-11-27
+# Tiến độ BangTaiPhanLoai — 2026-12-02
+
+## Log quyết định size — 2026-12-02 (D-19)
+
+- [x] Log `[QUYET DINH]` ghi số mẫu, khoảng cách, chiều cao, size và hành động ở cả đo xong/chốt sớm. FIFO ghi size và lệnh chờ LM393; servo ghi thực hiện lệnh đã chốt.
+- [x] Biên dịch object `main.cpp` bằng Pico SDK; kiểm tra C++17 `test_sorter_core.cpp` và `test_station1_servo_trial.cpp` với `-Wall -Wextra -Werror -fsyntax-only` đạt.
+- [~] Chưa nạp Pico để xem log thực tế. Điểm dừng: thay đổi log đã kiểm tra, chuẩn bị commit/push; bước tiếp theo là nạp firmware và quan sát chuỗi quyết định → chờ LM393 → đẩy.
 
 ## Nhật ký build và nạp — 2026-11-28
 
