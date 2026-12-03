@@ -466,7 +466,7 @@ static void servoStep(Station &s, uint32_t now, bool enabled)
                     (early.action == sorter_core::Action::Push || early.action == sorter_core::Action::Pass))
                 {
                     const bool push = early.action == sorter_core::Action::Push;
-                    printf(">>> [%s] CHOT SOM TAI LM393: mau=%u (giu %u) | d_med=%.1f mm | h=%.1f mm => SIZE %s -> %s\n",
+                    printf(">>> [%s] [QUYET DINH] CHOT SOM TAI LM393: mau=%u (giu %u) | d_med=%.1f mm | h=%.1f mm => VAT SIZE %s -> %s\n",
                            s.name, (unsigned)early.total_samples, (unsigned)early.kept_samples,
                            early.median_distance_mm, early.height_mm, sizeName(early.size),
                            push ? "DAY (PUSH)" : "CHO QUA (PASS)");
@@ -501,7 +501,7 @@ static void servoStep(Station &s, uint32_t now, bool enabled)
                     g.stage = TrialStage::Extended;
                     g.stage_since = now;
                     ++s.push_count;
-                    printf(">>> [%s] LM393 THAY VAT -> KICH SERVO GP%u DAY RA: PWM=%u us trong %lu ms (lan #%lu, RL26=%u)\n",
+                    printf(">>> [%s] LM393 THAY VAT -> THUC HIEN LENH DAY DA CHOT -> KICH SERVO GP%u DAY RA: PWM=%u us trong %lu ms (lan #%lu, RL26=%u)\n",
                            s.name, (unsigned)s.sol_pin, (unsigned)s.servo_push_us,
                            (unsigned long)g.push_ms, (unsigned long)s.push_count,
                            (unsigned)gpio_get_out_level(RELAY_PIN));
@@ -726,7 +726,7 @@ static const char *sizeName(sorter_core::Size sz)
     case sorter_core::Size::L:
         return "L";
     default:
-        return "?";
+        return "INVALID";
     }
 }
 
@@ -767,7 +767,7 @@ static void stationUpdate(Station &s)
                 res.action == sorter_core::Action::Push ? "DAY (PUSH)" : res.action == sorter_core::Action::Missed ? "BO LO (MISSED)"
                                                                      : res.action == sorter_core::Action::Invalid  ? "LOI DO (INVALID)"
                                                                                                                    : "CHO QUA (PASS)";
-            printf(">>> [%s] DO XONG: mau=%u (giu %u) | d_med=%.1f mm | CHIEU CAO h=%.1f mm => QUYET DINH: SIZE %s -> %s [st=%u]%s\n",
+            printf(">>> [%s] [QUYET DINH] DO XONG: mau=%u (giu %u) | d_med=%.1f mm | CHIEU CAO h=%.1f mm => VAT SIZE %s -> %s [st=%u]%s\n",
                    s.name, (unsigned)res.total_samples, (unsigned)res.kept_samples,
                    res.median_distance_mm, res.height_mm, sizeName(res.size),
                    act_str, (unsigned)res.status, running ? "" : " (CHI LOG - CHUA CHAY)");
@@ -781,8 +781,8 @@ static void stationUpdate(Station &s)
                     if (valid_decision)
                     {
                         servoQueuePush(s, push, now);
-                        printf(">>> [%s] HANG DOI: da xep lenh [%s] cho LM393 (dang cho: %u ve)\n",
-                               s.name, push ? "DAY" : "CHO QUA", (unsigned)s.servo_gate.q_count);
+                        printf(">>> [%s] HANG DOI: VAT SIZE %s -> da xep lenh [%s], CHO LM393 (dang cho: %u ve)\n",
+                               s.name, sizeName(res.size), push ? "DAY" : "CHO QUA", (unsigned)s.servo_gate.q_count);
                     }
                 }
                 else if (push)
@@ -1240,8 +1240,6 @@ static void networkWorker()
         &command_queue, &ack_queue};
     if (!pegatron_monitor_init(&settings))
     {
-        printf("[NET] Khoi tao Wi-Fi/MQTT that bai. Broker=%s:%u\n",
-               settings.broker_ipv4, (unsigned)settings.mqtt_port);
         while (true)
             sleep_ms(1000);
     }
@@ -1672,10 +1670,6 @@ int main()
         queue_init(&ack_queue, sizeof(pegatron_ack), 4);
         flash_safe_execute_core_init(); // Lets core 1 save Wi-Fi credentials to flash.
         multicore_launch_core1_with_stack(networkWorker, network_stack, sizeof network_stack);
-    }
-    else
-    {
-        printf("[NET] Wi-Fi tam tat: %s\n", ENABLE_WIFI ? "UF2 chua co SSID" : "ENABLE_WIFI=0");
     }
     uint32_t last_print = 0, last_snapshot = 0;
 
