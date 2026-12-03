@@ -672,14 +672,26 @@ static bool tofInit(Station &s)
     return true;
 }
 
+static const char *sensorErrorName(const Station &s);
+
 static bool tofRead(Station &s)
 {
     if (!s.sensor_ok)
         return false;
 
-    if (s.tof->dataReady())
+    const bool ready = s.tof->dataReady();
+    uint16_t d = ready ? s.tof->read(false) : 0;
+    // Loi I2C (NO_ACK/TIMEOUT) -> reset XSHUT ngay o vong lap ke tiep, khong doi SENSOR_TIMEOUT_MS
+    if (s.tof->i2cError())
     {
-        uint16_t d = s.tof->read(false);
+        printf("[%s] LOI I2C khi doc (%s) -> reset XSHUT + khoi tao lai\n", s.name, sensorErrorName(s));
+        s.sensor_ok = false;
+        s.last_retry_ms = millis() - SENSOR_RETRY_MS - 1;
+        return false;
+    }
+
+    if (ready)
+    {
         uint8_t status = s.tof->ranging_data.range_status;
         s.raw_mm = d;
         s.raw_status = status;

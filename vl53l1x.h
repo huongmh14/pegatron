@@ -7,6 +7,7 @@
 class VL53L1X {
 public:
     static const uint8_t DEFAULT_ADDR = 0x29;
+    bool i2cError() const { return i2c_error; } // Sticky until next init()
 
     enum DistanceMode { Short, Medium, Long, Unknown };
 
