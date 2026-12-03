@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>PEGATRON · Băng tải phân loại</title>
-  <link rel="stylesheet" href="/static/style.css?v=8">
-  <script defer src="/static/dashboard.js?v=9"></script>
+  <link rel="stylesheet" href="/static/style.css?v=10">
+  <script defer src="/static/dashboard.js?v=11"></script>
   <script defer src="/static/firmware.js"></script>
   <script defer src="/static/wifi.js?v=3"></script>
 </head>
@@ -24,6 +24,7 @@
       <a href="#log-build" data-view>Log &amp; Build</a>
     </nav>
     <div class="mast-tools">
+      <button id="shutdown-open" class="secondary" type="button" aria-haspopup="dialog" disabled>Tắt dashboard</button>
       <span id="source" class="badge neutral" hidden></span>
       <button id="wifi-open" class="icon-btn" type="button" aria-haspopup="dialog" aria-label="Wi-Fi" title="Wi-Fi">
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M2 8.8a15 15 0 0 1 20 0M5.5 12.5a10 10 0 0 1 13 0M9 16.2a5 5 0 0 1 6 0"/><circle cx="12" cy="20" r="1" fill="currentColor"/></svg>
@@ -60,8 +61,8 @@
       <section class="timing-panel" aria-labelledby="timing-title">
         <h2 id="timing-title">Thời gian phân loại</h2>
         <strong class="timer" id="sorting-time">—</strong>
-        <p id="timing-basis">Chưa mở buổi chạy</p>
-        <div class="timing-footer"><span>Thời lượng buổi chạy</span><strong id="run-time">—</strong></div>
+        <p id="timing-basis">Chưa có lần chạy</p>
+        <div class="timing-footer"><span>Thời lượng lần chạy</span><strong id="run-time">—</strong></div>
       </section>
       <section class="panel flow" aria-labelledby="flow-title">
         <div class="panel-heading"><h2 id="flow-title">Dây chuyền</h2></div>
@@ -75,14 +76,17 @@
       </section>
       <div class="overview-aside">
         <section class="panel" aria-labelledby="run-title">
-          <div class="panel-heading"><h2 id="run-title">Buổi chạy</h2><span class="badge neutral" id="run-status">Chưa mở</span></div>
+          <div class="panel-heading"><h2 id="run-title">Lần chạy</h2><span class="badge neutral" id="run-status">Chưa mở</span></div>
           <p class="run-name-display" id="current-run-name" hidden></p>
           <form id="run-form">
-            <div id="run-name-field"><label for="run-name">Tên buổi</label><input id="run-name" maxlength="80" placeholder="Ví dụ: Lượt thử 01"></div>
-            <button id="start-run" type="submit" class="secondary" disabled>Bắt đầu buổi chạy</button>
-            <button id="end-run" type="button" class="secondary" hidden>Kết thúc buổi chạy</button>
+            <div id="run-name-field"><label for="run-name">Tên lần chạy <span class="helper">(không bắt buộc)</span></label><input id="run-name" maxlength="80" placeholder="Ví dụ: Lượt thử 01"></div>
+            <div class="run-actions">
+              <button id="start-run" type="submit" aria-describedby="run-feedback" disabled>Lần chạy mới</button>
+              <button id="restart-run" type="button" aria-describedby="run-feedback" hidden disabled>Lần chạy mới</button>
+              <button id="end-run" type="button" class="secondary" hidden>Kết thúc</button>
+            </div>
           </form>
-          <p id="run-feedback" role="status" class="helper">Tạo buổi để ghi số đếm và thời gian.</p>
+          <p id="run-feedback" role="status" class="helper">Bắt đầu từ 0, giữ lịch sử cũ. Bật phân loại bằng nút điều khiển riêng.</p>
         </section>
         <section class="panel" aria-labelledby="health-title">
           <div class="panel-heading"><h2 id="health-title">Tình trạng thiết bị</h2></div>
@@ -101,14 +105,14 @@
   </section>
   <section id="lich-su" class="view" aria-labelledby="history-title" hidden>
     <div class="page-heading">
-      <div><h1 id="history-title" tabindex="-1">Lịch sử vận hành</h1><p>Xem sản lượng và sự kiện trong từng buổi chạy.</p></div>
+      <div><h1 id="history-title" tabindex="-1">Lịch sử vận hành</h1><p>Xem sản lượng và sự kiện trong từng lần chạy.</p></div>
       <a class="button secondary" id="export" href="/api/history?format=csv">Tải CSV</a>
     </div>
     <div class="panel">
       <div class="history-tools">
         <div><label for="run-filter">Dữ liệu hiển thị</label><select id="run-filter"><option value="">5 phút gần nhất</option></select></div>
         <dl class="history-timing" id="history-timing" hidden>
-          <div><dt>Thời lượng buổi</dt><dd id="history-duration">—</dd></div>
+          <div><dt>Thời lượng lần chạy</dt><dd id="history-duration">—</dd></div>
           <div><dt>Thời gian phân loại</dt><dd id="history-sorting">—</dd></div>
         </dl>
       </div>
@@ -182,6 +186,14 @@
     </div>
   </section>
 </main>
+<dialog id="shutdown-dialog" aria-labelledby="shutdown-title" aria-describedby="shutdown-feedback">
+  <h2 id="shutdown-title">Tắt dashboard?</h2>
+  <p id="shutdown-feedback" role="status" tabindex="-1">Dừng máy chủ web, MQTT và kết nối USB để giải phóng cổng. Mở run-dashboard.bat để chạy lại. Thao tác này không dừng băng tải; hãy dùng nút dừng tại máy khi cần.</p>
+  <form method="dialog" class="wifi-tools">
+    <button id="shutdown-cancel" class="secondary" autofocus>Hủy</button>
+    <button id="shutdown-confirm" class="stop" type="button">Tắt dashboard</button>
+  </form>
+</dialog>
 <dialog id="wifi-dialog" aria-labelledby="wifi-title">
   <form method="dialog" class="wifi-head"><h2 id="wifi-title">Wi-Fi của thiết bị</h2><button class="secondary" value="close">Đóng</button></form>
   <p id="wifi-source" class="helper">Đang xác định nguồn quét Wi-Fi…</p>

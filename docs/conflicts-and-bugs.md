@@ -83,6 +83,7 @@
 
 ## ENV-02 — `picotool.exe` bị Windows Device Guard chặn (2026-11-25)
 
+- Tái hiện 2026-12-03 tại SHA `fd5097f`: build từ `/api/wifi/connect-host` dừng mã 4551; Device Guard chặn cả `picotool.exe` và `tools/2.3.1/pioasm/pioasm.exe`. Chưa tạo UF2 mới, chưa nạp Pico. Gate 0: GET `/api/firmware/build` trả `state=failed`, `artifact=null`; `/api/status` có `device_id=pico-01`, `broker_connected=true`, `online=false`. Cần quản trị viên cho phép hai công cụ trước khi build lại; không thay đổi chính sách Windows trong phiên này.
 - Hiện tượng: bước `POST_BUILD` của Ninja gọi `picotool.exe` thất bại với mã `4551` (App Control / Device Guard).
 - Xử lý: giữ nguyên chính sách máy; sau khi `BangTaiPhanLoai.elf` liên kết xong, xuất `.bin` qua `arm-none-eabi-objcopy -Obinary` và đóng gói `.uf2` RP2350-E10 bằng Python để nạp `BOOTSEL`.
 
@@ -165,3 +166,23 @@
 
 - Dấu ngoặc trong lệnh `echo` nằm trong khối điều kiện BAT gây lỗi cú pháp; thời gian chờ hai giây cũng không đảm bảo web sẵn sàng.
 - Đã sửa câu báo, chờ API sẵn sàng và mở lại phiên đang chạy khi nhấp lần nữa. Gate 0: chạy BAT hai lần và kiểm tra API `pico-01` cùng kết nối broker. Chưa xác nhận Pico online.
+
+## DBG-08 — Tắt launcher Windows còn giữ cổng (2026-12-03)
+
+- Nền mã `fd5097f`; sửa trong working tree, chưa commit. Python venv Windows sinh interpreter con; chỉ `terminate()` wrapper có thể để web/MQTT/USB chạy tiếp và giữ cổng.
+- Xử lý: marker tạm báo launcher tắt; launcher dừng toàn bộ cây tiến trình con mình sở hữu bằng `taskkill /T /F`, chờ thoát và dọn marker. API chỉ nhận loopback và kiểm tra cùng origin. Không thêm cổng điều khiển.
+- Phạm vi: vòng đời dashboard/broker/console USB, không gửi lệnh vận hành Pico. Buổi mới đóng/mở trong một giao dịch, giữ lịch sử.
+- Gate 0: `cd dashboard; .\.venv\Scripts\python.exe -m unittest discover -s tests -v` (30 test đạt); `node --check dashboard/static/dashboard.js`; `git diff --check`. TestClient đặt địa chỉ loopback để kiểm tra đúng ranh giới API. Test launcher dùng venv Windows, tắt/mở cùng cổng hai lần.
+- Máy thật: bấm nút tạo buổi mới S/M/L=0; bấm tắt, xác nhận cổng 8000/1883 đóng và COM6 mở độc quyền được; mở lại Pico/broker online và số vẫn 0. Máy ở ESTOP, log trạm 2 báo `NO_ACK_OR_BUS_ERROR`; phần cứng chưa được xử lý trong thay đổi dashboard.
+- Lỗi tài liệu trong đợt sửa: PowerShell mặc định đổi Unicode thành dấu hỏi khi pipe sang Python stdin; đã ghi lại bằng UTF-8 trực tiếp. Kiểm tra cơ học: đọc lại `Get-Content -Encoding utf8 docs/progress.md` và kiểm tra byte UTF-8.
+
+## DBG-09 — Kiểm tra UI và cập nhật dịch vụ đang chạy (2026-12-03)
+
+- Nền mã `fd5097f`, thay đổi chưa commit. Chạy unittest từ gốc repo gây lỗi import `app`/`windows_wifi`; chạy đúng thư mục `dashboard` theo README đạt 30 test. Không sửa import để bù cho thư mục chạy sai.
+- Lệnh kết hợp POST `/api/shutdown` rồi mở lại launcher bị duyệt tự động từ chối “blocked by policy”; lệnh không được thực thi, dịch vụ vẫn hoạt động. HTML/CSS/JS cập nhật trực tiếp; tên mặc định backend “Lần chạy…” có hiệu lực sau khi mở lại dashboard. Tên lịch sử đã lưu được giữ nguyên.
+- Gate 0: 30 unittest đạt; `node --check dashboard/static/dashboard.js`, `git diff --check`; Chrome hiển thị một nút chính “Lần chạy mới” và nút phụ “Kết thúc” khi đang có lần chạy mở. Chưa xác nhận trực tiếp viewport điện thoại; lệnh resize cửa sổ không xác minh được kích thước mới.
+
+## DBG-10 — Phục hồi cảm biến ngay sau lỗi I2C (2026-12-03)
+
+- Commit `603fd36`: `tofRead()` kiểm tra lỗi I2C sau khi hỏi data-ready/đọc mẫu, đánh dấu cảm biến lỗi và cho phép khởi tạo lại ở vòng kế tiếp thay vì chờ timeout cảm biến. `VL53L1X::i2cError()` công khai cờ lỗi đã có, giữ nguyên cách xóa lỗi khi init.
+- Phạm vi: hai trạm ToF và các caller dùng `tofRead()`. Gate 0: `cmake --build build --target CMakeFiles/BangTaiPhanLoai.dir/main.cpp.obj` đạt với toolchain ARM Pico 2 W. Chưa xác nhận phục hồi I2C bằng cách gây lỗi thực tế trên máy.

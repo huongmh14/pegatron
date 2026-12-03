@@ -1,27 +1,19 @@
-# Tiến độ BangTaiPhanLoai — 2026-11-27
+# Tiến độ BangTaiPhanLoai — 2026-12-03
 
-## Nhật ký build và nạp — 2026-11-28
+## Dashboard: tắt và lần chạy mới
 
-- Người dùng xác nhận nối IN của module relay xuống GND làm relay hút. Firmware đặt `RELAY_ACTIVE_LEVEL=0`; tiếp điểm NC của module điều khiển cuộn MY4. E-STOP có tiếp điểm NC độc lập cắt cuộn MY4 theo xác nhận của người dùng.
-- Object `main.cpp` biên dịch thành công. Build target `BangTaiPhanLoai` dừng mã 4551 vì Windows Device Guard chặn `C:\Users\huong\.pico-sdk\picotool\2.3.1\picotool\picotool.exe`; thử lại sau khi người dùng đồng ý vẫn bị chặn. Chưa có UF2 mới và chưa nạp thay đổi lên Pico; UF2 trong `build` ngày 26/11 là bản cũ.
-- Pico xuất hiện ở COM6, không thấy ổ BOOTSEL. Dashboard kết nối broker nhưng báo Pico offline; log USB gần nhất ghi thử GP10/GP11 servo, chưa xác nhận firmware phân loại đang chạy.
-- Cấu hình firmware được sinh ra có SSID Wi-Fi, mật khẩu Wi-Fi, IP broker và mật khẩu MQTT đều rỗng; không ghi thông tin bí mật vào nhật ký.
-- Tiếp theo: nhờ quản trị viên cho phép picotool, cấu hình mạng tại máy theo `dashboard/firmware/README.md`, build lại; ngắt nguồn động lực trước khi vào BOOTSEL và nạp. Khi ngắt tải, xác minh mức 3,3 V GP26 làm relay nhả và kiểm tra START/STOP/E-STOP, cả khi bật/mất nguồn, trước khi vận hành.
+- [x] **Lần chạy mới** đóng lần chạy cũ và mở lần chạy mới nguyên tử; giữ lịch sử và bộ đếm Pico (D-19).
+- [x] UI/UX thẻ lần chạy: nút chính xanh **Lần chạy mới**, nút phụ **Kết thúc**, chỉ hiện một nút tạo mới; nhãn và lịch sử dùng “lần chạy” (D-20). Chrome đã cập nhật giao diện, 30 test đạt.
+- [~] Tên mặc định backend “Lần chạy…” chờ mở lại dashboard; lệnh khởi động lại bị duyệt tự động chặn. Chưa xác nhận viewport điện thoại (DBG-09).
+- [x] **Tắt dashboard** có xác nhận; dừng web/MQTT/USB, không giữ cổng điều khiển chạy nền. Mở `run-dashboard.bat` để chạy lại.
+- [x] 30 test Python đạt; kiểm tra cú pháp JavaScript và `git diff --check` đạt. Test launcher tắt/mở hai lần trên cùng cổng bằng Python venv Windows.
+- [x] Kiểm tra nút trên Chrome: S/M/L = 0; tắt giải phóng cổng 8000, 1883 và COM6 (mở độc quyền được). Mở lại `--pico --com COM6`: Pico và broker online, buổi mới vẫn còn, S/M/L = 0.
+- [~] Máy đang khóa ESTOP; log ToF trạm 2 báo `NO_ACK_OR_BUS_ERROR`. Không gửi lệnh bật máy. Tạo buổi mới không điều khiển băng tải.
 
-## Đo liên tục và phân loại L/S/M (D-16..D-18)
+## Firmware và điểm dừng
 
-- [x] ToF đo trọn lượt; cắt đầu/cuối theo thời gian 20/60/20 rồi trung vị, giữ vị trí mẫu lỗi, kiểm tra thiếu mẫu/timeout/tràn bộ đệm.
-- [x] Trạm 1 đẩy L, trạm 2 đẩy S, M đi thẳng; ngoài khoảng/khe đệm không được đẩy như S.
-- [x] FIFO giữ vé từ đầu phiên; chốt đúng vé, bỏ kết quả muộn, tiêu thụ cả vé 0/pending/busy. Quá hạn/tràn/không có vé/mất ToF khóa đẩy đến khi dừng và dọn băng tải.
-- [x] Tích hợp firmware chính và bản thử trạm 1; sửa ánh xạ bộ đếm S/M, chỉ nhận đổi ngưỡng khi IDLE. Có tài liệu [thuật toán](thuat-toan-phan-loai.md), README và kiểm tra hồi quy.
-- [x] Kiểm tra C++17 static_assert bằng g++ native và ARM với `-Wall -Wextra -Werror -fsyntax-only`: sorter_core, station1_servo_trial, sorter_fsm. Native cần thêm `C:/msys64/ucrt64/bin` vào PATH để compiler con tìm được DLL.
-- [x] Pico SDK biên dịch hai target và liên kết ra ELF.
-- [x] Tránh sao chép mảng 256 double lên stack 2 KB: median tại chỗ, detector thử static, cập nhật cấu hình không dựng detector tạm; có kiểm tra trung vị 256 mẫu.
-- [~] Toàn bộ lệnh build chưa thành công: `picotool.exe` bị Windows Device Guard chặn (4551) ở bước hậu xử lý. Chưa có UF2 mới được xác nhận; không dùng UF2 cũ làm bản thuật toán mới.
-- [~] Chưa nạp firmware hoặc chạy cơ cấu trong đợt sửa này. Servo trạm 1 không quay ở lần thử trước vẫn chưa rõ nguyên nhân phần cứng.
-
-## Điểm dừng và việc tiếp theo
-
-Source đã sửa, chưa commit. Hoàn tất đóng gói UF2 trong môi trường được phép chạy Pico SDK/picotool. Sau đó kiểm tra từng servo/LM393, đo H0 trên băng trống, hiệu chỉnh ngưỡng và nhịp đọc ToF thực tế, chạy mẫu L/S/M cùng các ca đến sớm và phôi sát nhau. Driver hiện bỏ qua `period_ms` của `startContinuous`, không giả định đúng 15 ms/mẫu. Tối thiểu 10 mẫu hợp lệ và thời hạn vé 1.500 ms phải phù hợp tốc độ thực tế. FIFO không phát hiện chắc chắn trường hợp ToF bỏ sót/đếm đôi khi vẫn có vé chờ.
-
-Lịch sử trước đợt này: [bản lưu](progress-archive/2026-11-27-before-continuous-sorter.md). Các tuyến L/M/S và trạng thái build trong lịch sử đã được thay thế bởi nội dung trên.
+- [~] Build/nạp mới vẫn bị Windows Device Guard chặn `picotool.exe` và `pioasm.exe`, mã 4551 (ENV-02). Chưa tạo/nạp UF2 mới; Pico online không chứng minh firmware hiện tại trùng source.
+- Bản bàn giao trên nhánh `finalCodeAndServo` của `huongmh14/pegatron`: firmware sửa phục hồi I2C ở commit `603fd36`, dashboard gồm điều khiển vòng đời và UI lần chạy. Không đưa dữ liệu chạy, log hoặc build artifact vào commit.
+- [x] Trước khi bàn giao: 30 test dashboard, kiểm tra cú pháp JavaScript, `git diff --check` và biên dịch object `main.cpp` cho Pico 2 W đạt. Dashboard đang chạy tại http://127.0.0.1:8000, Pico COM6, broker Wi-Fi 192.168.0.119:1883.
+- Tiếp theo: quản trị viên cho phép công cụ build; build/nạp, kiểm tra ToF trạm 2, relay 3,3 V, servo/LM393 và START/STOP/E-STOP tại máy. Hiệu chỉnh H0, ngưỡng, nhịp ToF, tối thiểu 10 mẫu và thời hạn vé 1.500 ms trên băng tải thật.
+- Trạng thái thuật toán D-16..D-18 và lịch sử build/nạp: [bản lưu trước thay đổi dashboard](progress-archive/2026-12-03-before-dashboard-controls.md).

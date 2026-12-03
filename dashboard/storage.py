@@ -130,8 +130,10 @@ class Store:
         row = self.db.execute("SELECT * FROM runs WHERE ended_at IS NULL").fetchone()
         return dict(row) if row else None
 
-    def start_run(self, name, at):
+    def start_run(self, name, at, restart=False):
         with self.db:
+            if restart:
+                self.db.execute("UPDATE runs SET ended_at=? WHERE ended_at IS NULL", (at,))
             cursor = self.db.execute("INSERT INTO runs(name, started_at) VALUES(?,?)", (name, at))
         return self.run(cursor.lastrowid)
 

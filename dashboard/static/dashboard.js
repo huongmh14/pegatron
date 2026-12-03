@@ -42,8 +42,10 @@ const reasons = {
   TOO_FEW_SAMPLES: "Thiếu mẫu hợp lệ.",
   UNSTABLE_SURFACE: "Mặt băng trống chưa ổn định.",
   REFERENCE_OUT_OF_RANGE: "Mốc mới vượt giới hạn hiệu chuẩn.",
-  RUN_OPEN: "Kết thúc buổi đang mở trước khi bắt đầu buổi mới.",
-  RUN_NOT_OPEN: "Buổi chạy đã kết thúc.",
+  RUN_OPEN: "Kết thúc lần chạy hiện tại trước khi tạo lần chạy mới.",
+  RUN_NOT_OPEN: "Lần chạy đã kết thúc.",
+  LAUNCHER_REQUIRED: "Mở dashboard bằng run-dashboard.bat để dùng nút tắt.",
+  LOCAL_ONLY: "Chỉ có thể tắt dashboard từ máy tính đang chạy dự án.",
   NETWORK_ERROR: "Mất kết nối với máy chủ dashboard.",
   OK: "Pico đã xác nhận."
 };
@@ -72,6 +74,7 @@ let selectedRun = "";
 let runsSignature = "";
 let commandVersion = 0;
 let runSaving = false;
+let dashboardStopped = false;
 let currentView = "tong-quan";
 let renderedLive = false;
 
@@ -209,7 +212,7 @@ function renderStatus() {
     $(`belt-node-${i}`)?.classList.toggle("active", active);
   }
   const run = state?.active_run;
-  write("count-scope", run ? `Theo buổi · ${run.name}` : "Cộng dồn theo phiên thiết bị");
+  write("count-scope", run ? `Theo lần chạy · ${run.name}` : "Cộng dồn theo phiên thiết bị");
   const countMap = run ? state.run_counts : sample?.trays;
   const totalCount = trays.reduce((sum, tray) => sum + (Number(countMap?.[tray]) || 0), 0);
   for (const tray of trays) {
@@ -222,7 +225,7 @@ function renderStatus() {
   }
   write("sorting-time", duration(state?.run_sorting_seconds));
   write("run-time", duration(state?.run_elapsed_seconds));
-  write("timing-basis", run ? (live ? "Ước tính theo dữ liệu Pico" : "Đã dừng cộng thời gian · Mất tín hiệu") : "Chưa mở buổi chạy");
+  write("timing-basis", run ? (live ? "Ước tính theo dữ liệu Pico" : "Đã dừng cộng thời gian · Mất tín hiệu") : "Chưa có lần chạy");
   write("run-status", run ? "Đang mở" : "Chưa mở");
   $("run-status").className = "badge " + (run ? "good" : "neutral");
   $("current-run-name").hidden = !run;
@@ -232,6 +235,9 @@ function renderStatus() {
   $("start-run").hidden = Boolean(run);
   $("end-run").hidden = !run;
   $("end-run").disabled = runSaving;
+  $("restart-run").hidden = !run;
+  $("restart-run").disabled = runSaving || !live;
+  $("shutdown-open").disabled = dashboardStopped || !state?.shutdown_available || requestOffline;
   connection();
 }
 
@@ -398,10 +404,35 @@ async function runAction(url, data, success) {
 
 $("run-form").addEventListener("submit", event => {
   event.preventDefault();
-  if (isLive() && !state.active_run) runAction("/api/runs", {name: $("run-name").value}, "Đã tạo mốc đầu buổi chạy.");
+  if (isLive() && !state.active_run) runAction("/api/runs", {name: $("run-name").value}, "Đã tạo lần chạy mới, số đếm bắt đầu từ 0.");
 });
 $("end-run").addEventListener("click", () => {
-  if (state?.active_run) runAction(`/api/runs/${state.active_run.id}/end`, {}, "Đã kết thúc buổi chạy.");
+  if (state?.active_run) runAction(`/api/runs/${state.active_run.id}/end`, {}, "Đã kết thúc lần chạy. Lịch sử được giữ lại.");
+});
+$("restart-run").addEventListener("click", () => {
+  if (isLive()) runAction("/api/runs", {name: $("run-name").value, restart: true}, "Đã tạo lần chạy mới: số đếm về 0, lịch sử cũ được giữ lại.");
+});
+$("shutdown-open").addEventListener("click", () => $("shutdown-dialog").showModal());
+$("shutdown-confirm").addEventListener("click", async () => {
+  $("shutdown-confirm").disabled = true;
+  $("shutdown-cancel").disabled = true;
+  write("shutdown-feedback", "Đang yêu cầu tắt dashboard…");
+  try {
+    await api("/api/shutdown", {});
+    dashboardStopped = true;
+    statusVersion++;
+    requestOffline = true;
+    renderStatus();
+    write("shutdown-feedback", "Đã yêu cầu tắt dashboard và giải phóng cổng. Mở run-dashboard.bat để chạy lại.");
+    $("shutdown-confirm").hidden = true;
+    $("shutdown-cancel").textContent = "Đóng";
+    $("shutdown-feedback").focus();
+  } catch (error) {
+    write("shutdown-feedback", describe(error.message));
+    $("shutdown-confirm").disabled = false;
+  } finally {
+    $("shutdown-cancel").disabled = false;
+  }
 });
 $("run-filter").addEventListener("change", event => {
   selectedRun = event.target.value;
@@ -505,6 +536,7 @@ $("config-form").addEventListener("submit", async event => {
 
 let statusVersion = 0;
 async function refreshStatus() {
+  if (dashboardStopped) return;
   const version = ++statusVersion;
   try {
     const latest = await api("/api/status");
@@ -519,6 +551,7 @@ async function refreshStatus() {
 }
 
 async function poll() {
+  if (dashboardStopped) return;
   const started = performance.now();
   await refreshStatus();
   setTimeout(poll, Math.max(150, 1000 - (performance.now() - started)));

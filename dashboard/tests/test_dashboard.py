@@ -100,6 +100,46 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(self.dashboard.status()["run_counts"]["S"], 12)
         self.assertIsNone(self.dashboard.status()["confirmed_per_second"])
 
+    def test_new_run_resets_counts_and_preserves_history(self):
+        self.sim.counts.update(S=12, M=8, L=None)
+        self.sample()
+        with patch.object(app.state, "dashboard", self.dashboard, create=True):
+            http = TestClient(app, base_url="http://127.0.0.1")
+            old = http.post("/api/runs", json={"name": "Old"}).json()
+            self.sim.counts["S"] += 3
+            self.sample(11)
+            self.assertEqual(self.dashboard.status()["run_counts"]["S"], 3)
+            self.assertEqual(http.post("/api/runs", json={"name": "Duplicate"}).status_code, 409)
+            new = http.post("/api/runs", json={"name": "New", "restart": True})
+            self.assertEqual(new.status_code, 201)
+            self.assertNotEqual(new.json()["id"], old["id"])
+            self.assertEqual(self.dashboard.status()["run_counts"], {"S": 0, "M": 0, "L": None})
+            previous = self.dashboard.store.run(old["id"])
+            self.assertIsNotNone(previous["ended_at"])
+            self.assertEqual(self.dashboard.store.run_totals(previous, wall_time(), self.sim.counts)["S"], 3)
+            self.sim.counts["S"] += 2
+            self.sample(12)
+            self.assertEqual(self.dashboard.status()["run_counts"]["S"], 2)
+            self.availability("offline")
+            self.assertEqual(http.post("/api/runs", json={"name": "Offline", "restart": True}).status_code, 409)
+            self.assertEqual(len(http.get("/api/runs").json()), 2)
+
+    def test_shutdown_requires_local_launcher_and_same_origin(self):
+        marker = Path(self.dir.name) / "stop"
+        with patch.object(app.state, "dashboard", self.dashboard, create=True), \
+                patch.dict("os.environ", {"PEGATRON_SHUTDOWN_FILE": ""}):
+            http = TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
+            self.assertFalse(http.get("/api/status").json()["shutdown_available"])
+            self.assertEqual(http.post("/api/shutdown", json={}).status_code, 409)
+            with patch.dict("os.environ", {"PEGATRON_SHUTDOWN_FILE": str(marker)}):
+                self.assertTrue(http.get("/api/status").json()["shutdown_available"])
+                self.assertEqual(http.post("/api/shutdown", json={}, headers={"Origin": "https://example.org"}).status_code, 403)
+                self.assertFalse(marker.exists())
+                remote = TestClient(app, base_url="http://127.0.0.1", client=("192.0.2.1", 50000))
+                self.assertEqual(remote.post("/api/shutdown", json={}).status_code, 403)
+                self.assertEqual(http.post("/api/shutdown", json={}).status_code, 202)
+                self.assertTrue(marker.exists())
+
     def test_duplicate_and_retained_telemetry_do_not_refresh(self):
         sample = json.dumps(self.sim.telemetry(10))
         self.dashboard.handle_message("telemetry", sample, retained=True)

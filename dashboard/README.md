@@ -18,7 +18,9 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements-test.txt
 ```
 
-Sau đó, nhấp đúp `run-dashboard.bat` ở thư mục gốc và chọn chế độ để mở [dashboard localhost](http://127.0.0.1:8000). Launcher có thể cài phụ thuộc tự động trong lần chạy đầu. Giữ cửa sổ launcher mở và nhấn Ctrl+C để dừng. Chạy `run-dashboard.bat --sim` để chọn giả lập trực tiếp.
+Sau đó, nhấp đúp `run-dashboard.bat` ở thư mục gốc và chọn chế độ để mở [dashboard localhost](http://127.0.0.1:8000). Launcher có thể cài phụ thuộc tự động trong lần chạy đầu. Bấm **Tắt dashboard** và xác nhận để dừng web, MQTT và kết nối USB, giải phóng cổng; cũng có thể nhấn Ctrl+C trong launcher. Mở lại BAT để chạy lại. Chạy `run-dashboard.bat --sim` để chọn giả lập trực tiếp.
+
+Bấm **Lần chạy mới** khi thiết bị trực tuyến để kết thúc lần chạy đang mở và tạo lần chạy mới có số đếm bằng 0. Lịch sử cũ và bộ đếm tích lũy trên Pico được giữ lại. Tạo lần chạy mới không tự bật băng tải; tắt dashboard cũng không thay thế nút dừng tại máy.
 
 Hoặc mở ba cửa sổ PowerShell trong thư mục `dashboard` và chạy mỗi lệnh ở một cửa sổ:
 

@@ -163,9 +163,10 @@ button.icon-btn:hover { background: #2e4867; }
 .station-values dd.sample { color: var(--muted); font-size: .78rem; font-weight: 500; }
 .overview-aside { display: grid; gap: 1rem; }
 #run-form { display: grid; gap: .58rem; }
-#run-form button { justify-self: start; }
+.run-actions { display: flex; flex-wrap: wrap; gap: .6rem; }
+.run-actions button { flex: 1 1 auto; }
 #run-feedback, #console-hint { margin-top: .62rem; }
-.run-name-display { font-weight: 700; overflow-wrap: anywhere; margin-bottom: .55rem; }
+.run-name-display { color: var(--muted); font-size: .92rem; overflow-wrap: anywhere; margin-bottom: .85rem; }
 .health-list { display: grid; gap: .42rem; }
 .health-list div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .2rem .6rem; font-size: .86rem; }
 .health-list dt { color: var(--muted); }
@@ -225,7 +226,8 @@ tr:last-child td { border-bottom: 0; }
 .build-output code { font-size: .88rem; overflow-wrap: anywhere; }
 
 dialog { width: min(100% - 2rem, 36rem); max-height: calc(100% - 2rem); padding: 1.25rem; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
-dialog::backdrop { background: #0c1d33aa; }
+dialog:modal { overscroll-behavior: contain; }
+dialog::backdrop { background: #0c1d33aa; overflow: hidden; overscroll-behavior: contain; }
 .wifi-head, .wifi-tools { display: flex; align-items: center; gap: .65rem; }
 .wifi-head { justify-content: space-between; }
 .wifi-tools { flex-wrap: wrap; margin-block: .83rem; }
@@ -257,7 +259,9 @@ dialog::backdrop { background: #0c1d33aa; }
   .station-values { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 480px) {
-  nav { gap: 0; }
+  .mast-inner { grid-template-columns: minmax(0, 1fr); }
+  .mast-tools { grid-column: 1; grid-row: 2; justify-content: space-between; }
+  nav { grid-row: 3; gap: 0; }
   nav a { font-size: .83rem; padding-inline: .25rem; }
   main { width: calc(100% - 1.5rem); }
   .page-heading { align-items: flex-start; flex-direction: column; gap: .65rem; margin-bottom: .9rem; }

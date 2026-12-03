@@ -14,7 +14,7 @@ from typing import Annotated, Literal
 from uuid import uuid4
 
 import paho.mqtt.client as mqtt
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
@@ -357,6 +357,7 @@ class Bridge:
 
 class RunInput(StrictModel):
     name: Annotated[str, Field(max_length=80)]
+    restart: bool = False
 
 
 def local_write(request: Request):
@@ -407,7 +408,19 @@ def index():
 
 @app.get("/api/status")
 def status(request: Request):
-    return request.app.state.dashboard.status()
+    return request.app.state.dashboard.status() | {"shutdown_available": bool(os.getenv("PEGATRON_SHUTDOWN_FILE"))}
+
+
+@app.post("/api/shutdown", status_code=202)
+def shutdown(request: Request, background: BackgroundTasks):
+    local_write(request)
+    if not request.client or request.client.host not in ("127.0.0.1", "::1"):
+        raise HTTPException(403, "LOCAL_ONLY")
+    marker = os.getenv("PEGATRON_SHUTDOWN_FILE")
+    if not marker:
+        raise HTTPException(409, "LAUNCHER_REQUIRED")
+    background.add_task(Path(marker).touch)
+    return {"status": "stopping"}
 
 
 @app.get("/api/logs")
@@ -579,9 +592,10 @@ def start_run(data: RunInput, request: Request):
     with dashboard.lock:
         if not dashboard.fresh():
             raise HTTPException(409, "OFFLINE")
-        if dashboard.store.active_run():
+        if dashboard.store.active_run() and not data.restart:
             raise HTTPException(409, "RUN_OPEN")
-        return dashboard.store.start_run(data.name.strip() or time.strftime("Buổi chạy %d/%m %H:%M"), wall_time())
+        return dashboard.store.start_run(data.name.strip() or time.strftime("Lần chạy %d/%m %H:%M"),
+                                         wall_time(), restart=data.restart)
 
 
 @app.post("/api/runs/{run_id}/end")

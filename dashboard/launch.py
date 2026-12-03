@@ -6,6 +6,7 @@ from pathlib import Path
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 from urllib.request import urlopen
 import webbrowser
@@ -62,10 +63,13 @@ def main():
         if listening(port):
             raise RuntimeError(f"Cổng {port} đang được sử dụng. Hãy dừng tiến trình cũ hoặc đổi cổng.")
 
+    shutdown_dir = tempfile.TemporaryDirectory(prefix="pegatron-launch-")
+    shutdown_file = Path(shutdown_dir.name) / "stop"
     env = os.environ | {
         "PEGATRON_DEVICE_ID": device, "PEGATRON_MQTT_HOST": "127.0.0.1",
         "PEGATRON_MQTT_PORT": str(mqtt_port), "PEGATRON_HARDWARE_CONTROL": "1" if physical else "0",
         "PEGATRON_ESTOP_ABSENT": "0", "PYTHONUTF8": "1", "PYTHONUNBUFFERED": "1",
+        "PEGATRON_SHUTDOWN_FILE": str(shutdown_file),
     }
     source = ["serial_bridge.py", "--logs-only", "--port", args.com, "--device", device,
               "--port-mqtt", str(mqtt_port)] if physical else ["simulator.py"]
@@ -100,7 +104,7 @@ def main():
         print(f"\nPEGATRON • {url} • {device}\nNhấn Ctrl+C để dừng.\n", flush=True)
         if not args.no_browser:
             webbrowser.open(url)
-        while True:
+        while not shutdown_file.exists():
             verify_children()
             time.sleep(0.5)
     except KeyboardInterrupt:
@@ -110,13 +114,18 @@ def main():
     finally:
         for process in reversed(list(children.values())):
             if process.poll() is None:
-                process.terminate()
+                if os.name == "nt":
+                    # Windows venv Python starts another interpreter; stop its entire owned tree.
+                    subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"], capture_output=True)
+                else:
+                    process.terminate()
         for process in children.values():
             try:
                 process.wait(timeout=3)
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait()
+        shutdown_dir.cleanup()
 
 
 if __name__ == "__main__":
